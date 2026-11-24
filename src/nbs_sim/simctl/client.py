@@ -1,6 +1,7 @@
 """Channel Access access to the SIMCTL: PVs of running sim processes."""
 
 import json
+import logging
 import os
 
 from caproto import ChannelType
@@ -23,6 +24,10 @@ class CAClient:
     def __init__(self, timeout=2.0):
         from caproto.threading.client import Context
 
+        # In a container the sim answers searches on loopback and on the
+        # container address; caproto warns for every PV. The first answer is
+        # used either way.
+        logging.getLogger("caproto.bcast.search").setLevel(logging.ERROR)
         self.timeout = timeout
         self.ctx = Context()
         self._pvs = {}
