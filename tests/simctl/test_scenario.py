@@ -130,6 +130,21 @@ def test_time_scale_divides_waits():
     assert [t for t, _, _ in client.puts[:2]] == [1.0, 2.0]
 
 
+def test_time_scale_scales_parameters_in_seconds():
+    runner, client, clock, events = setup('''
+[scenario]
+name = "fast"
+[[step]]
+at = 0
+set = { "beam.dump" = { enable = true, refill_after_s = 120 } }
+''', time_scale=20)
+    runner.run()
+    assert client.values["SIMCTL:beam:dump:refill_after_s"] == 6.0
+    logged = [e for e in events if e["event"] == "set"][0]
+    assert logged["values"] == {"enable": 1, "refill_after_s": 120}
+    assert logged["pvs"]["SIMCTL:beam:dump:refill_after_s"] == 6.0
+
+
 def test_late_at_fires_at_once():
     runner, client, clock, events = setup("""
 [scenario]

@@ -338,8 +338,14 @@ class Runner:
     def _set(self, step, name, values, log=True):
         values = dict(values)
         enable = values.pop("enable", None)
-        pvs = self.catalog.pvs_for(name, enable, **values)
         logged = dict(values)
+        # Durations inside the sim (a leak's ramp_s, a dump's refill_after_s)
+        # run faster too, so the scenario plays out the same, only sooner
+        if self.time_scale != 1:
+            units = {p["name"]: p["units"] for p in self.catalog.find(name)["params"]}
+            values = {k: v / self.time_scale if units.get(k) == "s" else v
+                      for k, v in values.items()}
+        pvs = self.catalog.pvs_for(name, enable, **values)
         if enable is not None:
             logged = {"enable": int(bool(enable)), **logged}
         # Restore switches off only what the steps or the preset switched on,

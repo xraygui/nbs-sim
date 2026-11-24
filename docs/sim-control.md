@@ -128,7 +128,10 @@ nbs-sim-scenario run FILE [--log PATH] [--dry-run] [--time-scale X]
 `validate` checks the file, then checks its effects, parameters, preset and
 PVs against the running sims. `run` validates, then plays it. `--time-scale
 10` runs 10 times faster; `--dry-run` logs the steps without waiting or
-writing.
+writing. The time scale also divides effect parameters in seconds (a
+leak's `ramp_s`, a dump's `refill_after_s`), so the faults inside the sim
+speed up too; the log's `values` keep the scenario's numbers and its `pvs`
+the scaled ones written.
 
 ```toml
 [scenario]
