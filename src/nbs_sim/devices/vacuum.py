@@ -130,7 +130,8 @@ class InterlockedGateValve(SSTShutter):
     async def check_interlock(self):
         """Close the valve while the gauge is above the trip level."""
         tripped = self.tripped()
-        if tripped and self.state.value != self._closeval:
+        # A stuck valve doesn't close even for the interlock
+        if tripped and self.state.value != self._closeval and not self.stuck.enabled:
             await self.state.write(value=self._closeval)
             await self.transmission.write(value=0)
         if int(tripped) != self.interlock.value:
@@ -143,7 +144,7 @@ class InterlockedGateValve(SSTShutter):
 
     @opn.putter
     async def opn(self, instance, value):
-        if self.tripped():
+        if self.tripped() or self.stuck.enabled:
             return
         await self.state.write(value=self._openval)
         await self.transmission.write(value=1)

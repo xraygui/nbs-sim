@@ -88,10 +88,10 @@ class ManipulatorBase(PVGroup):
 
     def distance_to_beam(self):
         mp = (
-            self.x.motor.field_inst.user_readback_value.value,
-            self.y.motor.field_inst.user_readback_value.value,
-            self.z.motor.field_inst.user_readback_value.value,
-            self.r.motor.field_inst.user_readback_value.value,
+            self.x.true_position(),
+            self.y.true_position(),
+            self.z.true_position(),
+            self.r.true_position(),
         )
         beam_pos = tuple(x - ox for x, ox in zip(mp, self.origin))
         distances = [side.distance_to_beam(*beam_pos) for side in self.geometry]
@@ -99,7 +99,7 @@ class ManipulatorBase(PVGroup):
 
     def motor_position(self):
         return tuple(
-            m.motor.field_inst.user_readback_value.value
+            m.true_position()
             for m in (self.x, self.y, self.z, self.r)
         )
 

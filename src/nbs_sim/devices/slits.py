@@ -33,12 +33,12 @@ class BaseQuadSlits(PVGroup):
         """Calculate total transmission through slits"""
         # Calculate current openings
         v_size = self._calc_size(
-            self.top.motor.field_inst.user_readback_value.value,
-            self.bottom.motor.field_inst.user_readback_value.value,
+            self.top.true_position(),
+            self.bottom.true_position(),
         )
         h_size = self._calc_size(
-            self.outboard.motor.field_inst.user_readback_value.value,
-            self.inboard.motor.field_inst.user_readback_value.value,
+            self.outboard.true_position(),
+            self.inboard.true_position(),
         )
 
         # Calculate transmission for each direction
@@ -140,7 +140,7 @@ class Slit(FakeMotor):
         self.trans_max = trans_max
 
     async def _read(self):
-        rbv = self.motor.field_inst.user_readback_value.value
+        rbv = self.true_position()
         if rbv < self.trans_min:
             return 0
         if rbv > self.trans_max:
@@ -288,7 +288,7 @@ class ExitSlit(FakeMotor):
         self._beamline = parent
 
     def gap(self):
-        return max(self.motor.field_inst.user_readback_value.value, 0.0)
+        return max(self.true_position(), 0.0)
 
     def resolution(self, energy):
         """Energy resolution (FWHM, eV) at ``energy`` for the current gap."""

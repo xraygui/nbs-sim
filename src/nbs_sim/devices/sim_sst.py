@@ -131,7 +131,7 @@ class Slit(FakeMotor):
         self.trans_max = trans_max
 
     async def _read(self):
-        rbv = self.motor.field_inst.user_readback_value.value
+        rbv = self.true_position()
         if rbv < self.trans_min:
             return 0
         if rbv > self.trans_max:

@@ -1,6 +1,7 @@
 import numpy as np
 from caproto.server import PVGroup, pvproperty
 
+from ..effects import Effect, Param
 from ..samples import gaussian_average
 from ..sdk import start_beam
 
@@ -42,13 +43,31 @@ def make_intensity_class(pv_name="Intensity"):
             super().__init__(prefix, parent=parent)
             self.noise = noise
             self.count_rate = count_rate
+            self.rng = np.random.default_rng()
+            self.frozen = Effect(
+                "frozen", "The reading stops updating and holds its last value"
+            )
+            self.offset = Effect(
+                "offset",
+                "A constant added to the signal before noise, like a dark current",
+                params=[Param("value", 0.0, "signal units", "Offset added")],
+            )
+            self.sim_effects = [self.frozen, self.offset]
 
         # Update faster than the shortest dwell nbs-bl scalars use (0.1 s);
         # at 0.5 s most short dwells saw no update and read NaN
         @value.scan(period=period)
         async def value(self, instance, async_lib):
+            await self.update()
+
+        async def update(self):
+            """Write a new reading, unless the detector is frozen."""
+            if self.frozen.enabled:
+                return
             value = await self._read()
-            await instance.write(value=self._add_noise(value))
+            if self.offset.enabled:
+                value += self.offset.get("value")
+            await self.value.write(value=self._add_noise(value))
 
         def _add_noise(self, value):
             # A sample's ``noise`` multiplies the relative noise: as if it
@@ -56,8 +75,8 @@ def make_intensity_class(pv_name="Intensity"):
             factor = self._noise_factor()
             if self.noise == "poisson":
                 scale = self.count_rate * self.period / factor**2
-                return np.random.poisson(max(value, 0) * scale) / scale
-            return np.random.normal(value, self.sigma * factor)
+                return self.rng.poisson(max(value, 0) * scale) / scale
+            return self.rng.normal(value, self.sigma * factor)
 
         def _noise_factor(self):
             """Override to scale the noise, e.g. by the sample in the beam."""
