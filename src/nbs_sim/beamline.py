@@ -6,7 +6,10 @@ from caproto.server import (
     run,
     PvpropertyDouble,
 )
+import asyncio
+import os
 import time
+from .effects import Effect, EffectRegistry, Param, load_effects_file
 from .load import createIOCDevice
 import numpy as np
 from os.path import join, dirname, exists
@@ -27,10 +30,18 @@ except ModuleNotFoundError:
 class Beamline(BeamlineModel, PVGroup):
     # Stand-in for the facility's beam-available signal, so the beamline map
     # IOC has a global beam condition. Write 0 to simulate a beam dump.
+    # Also the beam.dump effect: the two stay in sync.
     beam_available = pvproperty(value=1, dtype=int, name="beam_available")
 
     def __init__(
-        self, *args, config, config_dir="", beam_map=None, process=None, **kwargs
+        self,
+        *args,
+        config,
+        config_dir="",
+        beam_map=None,
+        process=None,
+        effects_settings=None,
+        **kwargs,
     ):
         """
         ``beam_map`` is a BeamMap whose IOC serves physics PVs. Devices with
@@ -39,8 +50,13 @@ class Beamline(BeamlineModel, PVGroup):
         ``process`` names the extra sim process this is (``--process``), or
         None for the main one. Only the main process holds the whole
         beamline, so only it can compute the beam itself.
+
+        ``effects_settings`` (``{effect name: {key: value}}``, see
+        ``nbs_sim.effects.load_effects_file``) sets effects' starting state.
         """
         super().__init__(*args, devices={}, groups={}, roles={}, **kwargs)
+        # Before the devices load: createIOCDevice collects their effects
+        self.effects = EffectRegistry(process or "main")
         self.config_dir = config_dir
         self.process = process
         self.computes_beam = process is None
@@ -53,6 +69,63 @@ class Beamline(BeamlineModel, PVGroup):
 
         self.configure_beamline()
         self.check_nodes(devices)
+        self.configure_effects(effects_settings or {})
+
+    def configure_effects(self, settings):
+        """Register the beamline's own effects, apply the starting settings
+        and serve the SIMCTL: PVs."""
+        if self.process is None:
+            self.dump = Effect(
+                "dump",
+                "Beam dump: the ring current goes to 0 (same as SIM:beam_available = 0)",
+                params=[Param("refill_after_s", 0, "s",
+                              "Refill this many seconds after the dump; 0 stays dumped "
+                              "until disabled", min=0)],
+                state_units="mA",
+                state_description="Ring current",
+                on_change=self._dump_changed,
+            )
+            self.effects.register("beam", self.dump)
+        else:
+            self.dump = None
+        self._refill_task = None
+        self.effects.apply(settings)
+        self.pvdb.update(self.effects.pvdb())
+
+    def dumped(self):
+        if self.beam_available.value == 0:
+            return True
+        return self.dump is not None and self.dump.enabled
+
+    async def _dump_changed(self, effect, changed):
+        if "enable" in changed:
+            want = 0 if effect.enabled else 1
+            if self.beam_available.value != want:
+                await self.beam_available.write(want)
+            if self._refill_task is not None:
+                self._refill_task.cancel()
+                self._refill_task = None
+        refill = effect.get("refill_after_s")
+        if effect.enabled and refill > 0 and self._refill_task is None:
+            self._refill_task = asyncio.ensure_future(self._refill(refill))
+
+    async def _refill(self, delay):
+        await asyncio.sleep(delay)
+        self._refill_task = None
+        if self.dump.enabled:
+            await self.dump.set(enable=False)
+
+    @beam_available.putter
+    async def beam_available(self, instance, value):
+        value = int(value)
+        if self.dump is not None and self.dump.enabled != (value == 0):
+            await self.dump.set(enable=value == 0)
+        return value
+
+    @beam_available.scan(period=0.5)
+    async def beam_available(self, instance, async_lib):
+        if self.dump is not None:
+            await self.dump.set_state(self.current_func())
 
     def check_nodes(self, devices):
         """Warn about devices placed on nodes the beam map lacks."""
@@ -93,9 +166,13 @@ class Beamline(BeamlineModel, PVGroup):
         if fwhm is None:
             fwhm = self.energy_resolution(energy)
         sample_map = manip.sample_map
-        return sample_map.spectrum(
-            sample_id, energy, fwhm
-        ) + sample_map.charging_baseline(sample_id, sx, sy, beam_on, energy)
+        value = sample_map.spectrum(sample_id, energy, fwhm)
+        scale = manip.charging_scale() if hasattr(manip, "charging_scale") else 1.0
+        if scale:
+            value += scale * sample_map.charging_baseline(
+                sample_id, sx, sy, beam_on, energy
+            )
+        return value
 
     def sample_noise(self):
         """Relative noise multiplier of the sample in the beam (1 without one)."""
@@ -119,7 +196,7 @@ class Beamline(BeamlineModel, PVGroup):
 
     def current_func(self):
         # A beam dump empties the ring, which also takes out every detector
-        if self.beam_available.value == 0:
+        if self.dumped():
             return 0.0
         t = time.monotonic() % (300)
         if t < 270:
@@ -226,6 +303,17 @@ def main(argv=None):
         "process; by default run the devices that name no process",
     )
     parser.add_argument(
+        "--effects",
+        help="Effects file setting the sim effects' starting state (default: "
+        "the startup dir's sim_effects.toml, if there is one)",
+    )
+    parser.add_argument(
+        "--effects-preset",
+        default=os.environ.get("NBS_SIM_EFFECTS_PRESET") or None,
+        help="Preset from the effects file (default: $NBS_SIM_EFFECTS_PRESET, "
+        "else the file's own preset)",
+    )
+    parser.add_argument(
         "--config-file",
         required=False,
         help="Location of simulation file. Required if --startup-dir is not provided.",
@@ -262,6 +350,17 @@ def main(argv=None):
         sim_mode=True,
     )
     config = select_process(config, args.process)
+    effects_file = args.effects
+    if effects_file is None and args.startup_dir:
+        candidate = join(args.startup_dir, "sim_effects.toml")
+        if exists(candidate):
+            effects_file = candidate
+    effects_settings = {}
+    if effects_file is not None:
+        print(f"Sim effects from {effects_file}")
+        effects_settings = load_effects_file(effects_file, args.effects_preset)
+    elif args.effects_preset:
+        parser.error(f"--effects-preset {args.effects_preset} needs an effects file")
     if args.process:
         print(f"Sim process {args.process}: {', '.join(config) or 'no devices'}")
     ioc = Beamline(
@@ -269,6 +368,7 @@ def main(argv=None):
         config_dir=dirname(config_file),
         beam_map=beam_map,
         process=args.process,
+        effects_settings=effects_settings,
         **ioc_options,
     )
     pvdb = dict(ioc.pvdb)

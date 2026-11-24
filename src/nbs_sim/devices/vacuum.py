@@ -2,19 +2,26 @@
 Vacuum gauges and gate valves interlocked to them.
 
 No pressure dynamics: a gauge reads its base pressure with a few percent of
-jitter. Writing the base (``P:Sim-SP``) stands in for a vacuum fault, and an
-interlocked gate valve closes when its gauge reads above the trip level.
+jitter. The ``leak`` effect, or writing the base (``P:Sim-SP``), stands in for
+a vacuum fault, and an interlocked gate valve closes when its gauge reads
+above the trip level.
 """
+
+import time
 
 import numpy as np
 from caproto.server import PVGroup, pvproperty
 
+from ..effects import Effect, Param
 from .shutters import SSTShutter
 
 
 class VacuumGauge(PVGroup):
     """
     Gauge reading a fixed base pressure in Torr.
+
+    Its ``leak`` effect makes it read a higher pressure, at once or on a
+    log-linear ramp.
 
     Parameters
     ----------
@@ -35,15 +42,49 @@ class VacuumGauge(PVGroup):
         self._jitter = jitter
         self.base._data["value"] = float(base)
         self.pressure._data["value"] = float(base)
+        self.rng = np.random.default_rng()
+        self.leak = Effect(
+            "leak",
+            "Gauge reads a high pressure, as a vacuum leak",
+            params=[
+                Param("pressure", 1e-5, "Torr", "Pressure read while leaking", min=0),
+                Param("ramp_s", 0, "s", "Time to rise log-linearly from the base "
+                      "pressure; 0 is a step", min=0),
+            ],
+            state_units="Torr",
+            state_description="Current reading",
+            on_change=self._leak_changed,
+        )
+        self.sim_effects = [self.leak]
+        self._leak_start = None
+
+    def _leak_changed(self, effect, changed):
+        if "enable" in changed:
+            self._leak_start = time.monotonic() if effect.enabled else None
+
+    def target(self):
+        """The pressure the gauge reads before jitter."""
+        base = float(self.base.value)
+        if not self.leak.enabled:
+            return base
+        leak = self.leak.get("pressure")
+        ramp = self.leak.get("ramp_s")
+        if ramp <= 0 or self._leak_start is None:
+            return leak
+        frac = min((time.monotonic() - self._leak_start) / ramp, 1.0)
+        lo, hi = np.log(max(base, 1e-15)), np.log(max(leak, 1e-15))
+        return float(np.exp(lo + (hi - lo) * frac))
 
     def reading(self):
         """The current reading, as the scan writes it."""
-        base = float(self.base.value)
-        return max(base * (1 + self._jitter * np.random.randn()), 0.0)
+        target = self.target()
+        return max(target * (1 + self._jitter * self.rng.standard_normal()), 0.0)
 
     @pressure.scan(period=1.0)
     async def pressure(self, instance, async_lib):
-        await instance.write(value=self.reading())
+        value = self.reading()
+        await instance.write(value=value)
+        await self.leak.set_state(value)
 
 
 class InterlockedGateValve(SSTShutter):

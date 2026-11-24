@@ -6,6 +6,7 @@ from nbs_bl.geometry.linalg import vec
 import numpy as np
 from os.path import isabs, join
 
+from ..effects import Effect, Param
 from ..samples import norm_erf
 
 
@@ -118,6 +119,25 @@ class ManipulatorBase(PVGroup):
         self.misalignment = misalignment
         if misalignment:
             self.geometry = self._misaligned_geometry(misalignment)
+        self.sim_effects = []
+        self.charging_effect = None
+        if sample_file is not None:
+            self.charging_effect = Effect(
+                "charging",
+                "Samples with a charging column build up a charging baseline "
+                "under the beam; off means no baseline",
+                params=[Param("scale", 1.0, "", "Multiplies every sample's "
+                              "charging strength", min=0)],
+                default_enable=True,
+            )
+            self.sim_effects.append(self.charging_effect)
+
+    def charging_scale(self):
+        """Factor on the samples' charging baseline: 0 with charging off."""
+        effect = self.charging_effect
+        if effect is None:
+            return 1.0
+        return effect.get("scale") if effect.enabled else 0.0
 
     def _misaligned_geometry(self, misalignment, width=24.5, length=215):
         """The bar from make_regular_polygon, moved by bar_misalignment."""

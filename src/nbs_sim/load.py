@@ -41,4 +41,7 @@ def createIOCDevice(device_key, info, cls=None, parent=None, **kwargs):
     device.beam_node = info.get("_node")
     if parent is not None:
         parent.pvdb.update(**device.pvdb)
+        effects = getattr(parent, "effects", None)
+        if effects is not None:
+            effects.collect(device_key, device)
     return device

@@ -302,6 +302,13 @@ def derive_seed(seed, key):
     return [int(seed) & 0xFFFFFFFF, zlib.crc32(str(key).encode())]
 
 
+def _reseeder(obj, key):
+    def reseed(seed):
+        obj.rng = np.random.default_rng(derive_seed(seed, key))
+
+    return reseed
+
+
 class EffectRegistry:
     """The effects of one sim process, and their PVs."""
 
@@ -330,12 +337,16 @@ class EffectRegistry:
 
     def collect(self, device_key, device):
         """Register ``device.sim_effects``, and those of its subgroups under
-        ``<device_key>.<attr>``."""
-        for effect in getattr(device, "sim_effects", None) or ():
-            self.register(device_key, effect)
+        ``<device_key>.<attr>``. A device or subgroup with an ``rng``
+        attribute (a numpy Generator) gets a new one on every Seed write."""
+        parts = [(device_key, device)]
         for attr, group in (getattr(device, "groups", None) or {}).items():
-            for effect in getattr(group, "sim_effects", None) or ():
-                self.register(f"{device_key}.{attr}", effect)
+            parts.append((f"{device_key}.{attr}", group))
+        for owner, part in parts:
+            for effect in getattr(part, "sim_effects", None) or ():
+                self.register(owner, effect)
+            if isinstance(getattr(part, "rng", None), np.random.Generator):
+                self.add_reseed(_reseeder(part, owner))
 
     def names(self):
         return sorted(self.effects)
