@@ -44,6 +44,8 @@ dev = [
 [project.scripts]
 nbs-sim = "nbs_sim.beamline:main"
 nbs-map-ioc = "nbs_sim.beam_map.ioc:main"
+nbs-sim-ctl = "nbs_sim.simctl.cli:main"
+nbs-sim-scenario = "nbs_sim.simctl.scenario:main"
 
 [project.urls]
 Homepage = "https://github.com/xraygui/nbs-sim"

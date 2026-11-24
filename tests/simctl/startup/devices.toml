@@ -1,0 +1,26 @@
+[psh7]
+_target = "nbs_bl.devices.EPS_Shutter"
+_group = "shutters"
+prefix = "T_SIM:psh7:"
+name = "psh7"
+shutter_type = "PH"
+openval = 0
+closeval = 1
+
+[es_pressure]
+_target = "ophyd.EpicsSignalRO"
+_group = "vacuum"
+prefix = "T_SIM:es_pressure:P:Raw-I"
+name = "es_pressure"
+
+[i0]
+_target = "nbs_bl.devices.ophScalar"
+_group = "detectors"
+prefix = "T_SIM:i0:"
+name = "i0"
+
+[ring_current]
+_target = "ophyd.EpicsSignalRO"
+_group = "signals"
+prefix = "T_SIM:Real-I"
+name = "ring_current"
