@@ -22,17 +22,11 @@ import argparse
 import logging
 import os
 
-from caproto import (
-    AccessRights,
-    ChannelChar,
-    ChannelDouble,
-    ChannelEnum,
-    ChannelString,
-    ChannelType,
-)
+from caproto import ChannelType
 from caproto.asyncio.client import Context
 from caproto.server import run
 
+from ..channels import ReadOnlyChar, ReadOnlyDouble, ReadOnlyEnum, ReadOnlyString
 from .mapfile import SOURCE, MapError, default_overlay, load_map
 from .physics import compute_physics, same
 from .status import compute_status
@@ -52,27 +46,6 @@ PHYSICS = {
     "Bandwidth": "bandwidth",
 }
 REASON_MAX_LENGTH = 256
-
-
-class _ReadOnly:
-    def check_access(self, hostname, username):
-        return AccessRights.READ
-
-
-class ReadOnlyEnum(_ReadOnly, ChannelEnum):
-    pass
-
-
-class ReadOnlyChar(_ReadOnly, ChannelChar):
-    pass
-
-
-class ReadOnlyString(_ReadOnly, ChannelString):
-    pass
-
-
-class ReadOnlyDouble(_ReadOnly, ChannelDouble):
-    pass
 
 
 class MapIOC:
