@@ -32,8 +32,8 @@ on (sample charging) default to on with neutral parameters.
 
 | Effect | Owner | Params | State | What it does |
 | --- | --- | --- | --- | --- |
-| `beam.dump` | Beamline (main process only) | `refill_after_s` (s, 0 = stay dumped) | ring current, mA | Ring current goes to 0. In sync with `SIM:beam_available` both ways. |
-| `<ring_status>.mode` | `RingStatus` (main process) | `mode` (index into its `modes`) | mode index the PV reads | The ring status PV (the device's prefix, e.g. `SR-OPS{}Mode-Sts`) reads `modes[mode]` instead of its default mode. Whatever this effect says, the PV reads `failure` ("Failure") while `beam.dump` is on or `SIM:beam_available` is 0. |
+| `beam.dump` | Beamline (main process only) | `refill_after_s` (s, 0 = stay dumped), `refill_ramp_s` (s, default 30) | ring current, mA | Ring current goes to 0. In sync with `SIM:beam_available` both ways. When the dump ends, the current ramps linearly from 0 back to its normal value over `refill_ramp_s` (0: at once). |
+| `<ring_status>.mode` | `RingStatus` (main process) | `mode` (index into its `modes`) | mode index the PV reads | The ring status PV (the device's prefix, e.g. `SR-OPS{}Mode-Sts`) reads `modes[mode]` instead of its default mode. Whatever this effect says, the PV reads `failure` ("Failure") while `beam.dump` is on or `SIM:beam_available` is 0, and `setup` ("Setup") while the ring refills after it. |
 | `<gauge>.leak` | `VacuumGauge` | `pressure` (Torr, default 1e-5), `ramp_s` (s, 0 = step) | reading, Torr | Gauge reads `pressure`, at once or on a log-linear ramp from the base. Interlocked gate valves trip as usual. `P:Sim-SP` still works. |
 | `manipulator.charging` | `ManipulatorBase` with a `sample_file` | `scale` (default 1) | | Default **on**. Scales every sample's charging baseline; off means no baseline. |
 | `<shutter>.stuck` | `SSTShutter`, `InterlockedGateValve` | `error` (0/1, default 1) | | Open and close commands (and a gate valve's interlock) are ignored; with `error` 1, `Err-Sts` reads 1. |

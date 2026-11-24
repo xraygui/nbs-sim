@@ -87,9 +87,15 @@ class Beamline(BeamlineModel, PVGroup):
             self.dump = Effect(
                 "dump",
                 "Beam dump: the ring current goes to 0 (same as SIM:beam_available = 0)",
-                params=[Param("refill_after_s", 0, "s",
-                              "Refill this many seconds after the dump; 0 stays dumped "
-                              "until disabled", min=0)],
+                params=[
+                    Param("refill_after_s", 0, "s",
+                          "Refill this many seconds after the dump; 0 stays dumped "
+                          "until disabled", min=0),
+                    Param("refill_ramp_s", 30, "s",
+                          "After the dump, the ring current ramps up from 0 over this "
+                          "long, and the ring status reads Setup until it is full",
+                          min=0),
+                ],
                 state_units="mA",
                 state_description="Ring current",
                 on_change=self._dump_changed,
@@ -98,6 +104,8 @@ class Beamline(BeamlineModel, PVGroup):
         else:
             self.dump = None
         self._refill_task = None
+        # When the last dump ended, while the ring is refilling
+        self._refill_start = None
         # The ring current's sawtooth restarts on a Seed write, so seeded
         # runs see the same ring current at the same times
         self._ring_t0 = 0.0
@@ -114,8 +122,25 @@ class Beamline(BeamlineModel, PVGroup):
             return True
         return self.dump is not None and self.dump.enabled
 
+    def refill_fraction(self):
+        """How full the ring is after a dump: 1 when not refilling."""
+        if self._refill_start is None or self.dumped():
+            return 1.0
+        ramp = self.dump.get("refill_ramp_s")
+        elapsed = time.monotonic() - self._refill_start
+        if ramp <= 0 or elapsed >= ramp:
+            self._refill_start = None
+            return 1.0
+        return elapsed / ramp
+
+    def refilling(self):
+        """Whether the ring is ramping its current back up after a dump."""
+        return self.refill_fraction() < 1.0
+
     async def _dump_changed(self, effect, changed):
         if "enable" in changed:
+            # The ring refills from 0 once the dump ends
+            self._refill_start = None if effect.enabled else time.monotonic()
             want = 0 if effect.enabled else 1
             if self.beam_available.value != want:
                 await self.beam_available.write(want)
@@ -220,6 +245,8 @@ class Beamline(BeamlineModel, PVGroup):
             current = 500 - 50 * t / 270
         else:
             current = 500 - 50 * (300 - t) / 30
+        if getattr(self, "_refill_start", None) is not None:
+            current *= self.refill_fraction()
         return current
 
     def intensity_func(self, position=-1):

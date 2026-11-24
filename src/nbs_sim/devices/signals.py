@@ -151,8 +151,9 @@ class RingStatus(PVGroup):
     profile's devices.toml.
 
     It reads ``failure`` ("Failure") while the beam is dumped (the
-    ``beam.dump`` effect or ``SIM:beam_available`` = 0), and otherwise
-    ``mode``. Its ``mode`` effect, while enabled, reads its ``mode``
+    ``beam.dump`` effect or ``SIM:beam_available`` = 0), ``setup``
+    ("Setup") while the ring current ramps back up after a dump
+    (``beam.dump``'s ``refill_ramp_s``), and otherwise ``mode``. Its ``mode`` effect, while enabled, reads its ``mode``
     parameter (an index into ``modes``) instead, to script maintenance
     days or studies without a dump. Belongs in the main sim process, which
     owns the beam dump.
@@ -165,6 +166,8 @@ class RingStatus(PVGroup):
         The mode with beam and no effect.
     failure : str
         The mode during a beam dump.
+    setup : str
+        The mode while the ring refills after a dump.
     """
 
     status = pvproperty(
@@ -177,21 +180,23 @@ class RingStatus(PVGroup):
     )
 
     def __init__(self, prefix, *, modes=RING_MODES, mode="Operations",
-                 failure="Failure", parent=None, **kwargs):
+                 failure="Failure", setup="Setup", parent=None, **kwargs):
         super().__init__(prefix, parent=parent)
         modes = [str(m) for m in modes]
-        for name in (mode, failure):
+        for name in (mode, failure, setup):
             if name not in modes:
                 raise ValueError(f"RingStatus: {name!r} is not one of {modes}")
         self.modes = modes
         self.default_mode = mode
         self.failure_mode = failure
+        self.setup_mode = setup
         self.status._data["enum_strings"] = ChannelEnum._validate_enum_strings(modes)
         self.status._data["value"] = mode
         listing = ", ".join(f"{i} {m}" for i, m in enumerate(modes))
         self.mode_effect = Effect(
             "mode",
-            f"The ring reports another mode (a beam dump still reads {failure})",
+            f"The ring reports another mode (a beam dump still reads {failure}, "
+            f"and the refill after it {setup})",
             params=[Param("mode", modes.index(mode), "", listing,
                           min=0, max=len(modes) - 1)],
             state_units="",
@@ -204,6 +209,9 @@ class RingStatus(PVGroup):
         dumped = getattr(self.parent, "dumped", None)
         if dumped is not None and dumped():
             return self.failure_mode
+        refilling = getattr(self.parent, "refilling", None)
+        if refilling is not None and refilling():
+            return self.setup_mode
         if self.mode_effect.enabled:
             return self.modes[int(round(self.mode_effect.get("mode")))]
         return self.default_mode
