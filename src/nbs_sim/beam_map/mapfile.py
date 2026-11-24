@@ -186,7 +186,8 @@ def _number(x, where):
     return x
 
 
-def _condition(spec, where):
+def parse_condition(spec, where="condition"):
+    """A Condition from its TOML table; raises MapError."""
     if not isinstance(spec, dict):
         raise MapError(f"{where}: a condition must be a table, got {spec!r}")
     if "pv" not in spec or not isinstance(spec["pv"], str):
@@ -204,6 +205,9 @@ def _condition(spec, where):
     else:
         value = _number(value, where)
     return Condition(spec["pv"], op, value)
+
+
+_condition = parse_condition
 
 
 def _conditions(spec, where):

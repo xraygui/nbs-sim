@@ -9,7 +9,14 @@ from caproto.server import (
 import asyncio
 import os
 import time
-from .effects import Effect, EffectRegistry, Param, load_effects_file
+from .effects import (
+    Effect,
+    EffectRegistry,
+    Param,
+    file_presets,
+    read_effects_file,
+    resolve_effects,
+)
 from .load import createIOCDevice
 import numpy as np
 from os.path import join, dirname, exists
@@ -41,6 +48,7 @@ class Beamline(BeamlineModel, PVGroup):
         beam_map=None,
         process=None,
         effects_settings=None,
+        effects_presets=None,
         **kwargs,
     ):
         """
@@ -53,6 +61,7 @@ class Beamline(BeamlineModel, PVGroup):
 
         ``effects_settings`` (``{effect name: {key: value}}``, see
         ``nbs_sim.effects.load_effects_file``) sets effects' starting state.
+        ``effects_presets`` are published in the manifest for scenarios.
         """
         super().__init__(*args, devices={}, groups={}, roles={}, **kwargs)
         # Before the devices load: createIOCDevice collects their effects
@@ -69,9 +78,9 @@ class Beamline(BeamlineModel, PVGroup):
 
         self.configure_beamline()
         self.check_nodes(devices)
-        self.configure_effects(effects_settings or {})
+        self.configure_effects(effects_settings or {}, effects_presets or {})
 
-    def configure_effects(self, settings):
+    def configure_effects(self, settings, presets=None):
         """Register the beamline's own effects, apply the starting settings
         and serve the SIMCTL: PVs."""
         if self.process is None:
@@ -89,8 +98,16 @@ class Beamline(BeamlineModel, PVGroup):
         else:
             self.dump = None
         self._refill_task = None
+        # The ring current's sawtooth restarts on a Seed write, so seeded
+        # runs see the same ring current at the same times
+        self._ring_t0 = 0.0
+        self.effects.add_reseed(self._restart_ring)
+        self.effects.presets = dict(presets or {})
         self.effects.apply(settings)
         self.pvdb.update(self.effects.pvdb())
+
+    def _restart_ring(self, seed):
+        self._ring_t0 = time.monotonic()
 
     def dumped(self):
         if self.beam_available.value == 0:
@@ -198,7 +215,7 @@ class Beamline(BeamlineModel, PVGroup):
         # A beam dump empties the ring, which also takes out every detector
         if self.dumped():
             return 0.0
-        t = time.monotonic() % (300)
+        t = (time.monotonic() - getattr(self, "_ring_t0", 0.0)) % 300
         if t < 270:
             current = 500 - 50 * t / 270
         else:
@@ -355,10 +372,12 @@ def main(argv=None):
         candidate = join(args.startup_dir, "sim_effects.toml")
         if exists(candidate):
             effects_file = candidate
-    effects_settings = {}
+    effects_settings, effects_presets = {}, {}
     if effects_file is not None:
         print(f"Sim effects from {effects_file}")
-        effects_settings = load_effects_file(effects_file, args.effects_preset)
+        data = read_effects_file(effects_file)
+        effects_settings = resolve_effects(data, args.effects_preset, effects_file)
+        effects_presets = file_presets(data, effects_file)
     elif args.effects_preset:
         parser.error(f"--effects-preset {args.effects_preset} needs an effects file")
     if args.process:
@@ -369,6 +388,7 @@ def main(argv=None):
         beam_map=beam_map,
         process=args.process,
         effects_settings=effects_settings,
+        effects_presets=effects_presets,
         **ioc_options,
     )
     pvdb = dict(ioc.pvdb)

@@ -1,0 +1,34 @@
+# Beam dump and refill, then an endstation leak once the photon shutter is
+# closed. Runs against the tests/simctl/startup fixture sim (T_SIM: PVs):
+#
+#   nbs-sim --startup-dir tests/simctl/startup
+#   nbs-sim-scenario run examples/scenarios/dump-and-leak.toml --time-scale 20 --log out.jsonl
+
+[scenario]
+name = "dump-and-leak"
+description = "Beam dump at 10 s, refill at 20 s, endstation leak once the shutter closes"
+processes = ["main"]
+seed = 42
+preset = "clean"
+restore = true            # the leak is still on at the end: restore turns it off
+
+[[step]]
+at = "10s"
+set = { "beam.dump" = { enable = true } }
+
+[[step]]
+after = "10s"
+set = { "beam.dump" = { enable = false } }
+
+[[step]]
+after = "5s"
+put = { "T_SIM:psh7:Cmd:Cls-Cmd" = 1 }
+
+[[step]]
+when = { pv = "T_SIM:psh7:Pos-Sts", eq = 1 }
+timeout = "5m"
+set = { "es_pressure.leak" = { enable = true, pressure = 5e-6 } }
+
+[[step]]
+after = "40s"
+put = { "T_SIM:psh7:Cmd:Opn-Cmd" = 1 }

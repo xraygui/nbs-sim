@@ -320,6 +320,9 @@ class EffectRegistry:
         self._reseeds = []
         self._seed_channel = None
         self.started = False
+        # The effects file's presets, published in the manifest so that
+        # scenarios can apply them over CA
+        self.presets = {}
 
     def register(self, owner, effect):
         parts = owner.split(".")
@@ -396,6 +399,7 @@ class EffectRegistry:
         return {
             "process": self.process,
             "effects": [self.effects[n].describe() for n in self.names()],
+            "presets": self.presets,
         }
 
     def pvdb(self):
@@ -417,6 +421,12 @@ class EffectRegistry:
         return pvdb
 
 
+def read_effects_file(path):
+    """The raw contents of a sim_effects.toml."""
+    with open(path, "rb") as f:
+        return tomllib.load(f)
+
+
 def load_effects_file(path, preset=None):
     """
     Resolve a sim_effects.toml into ``{effect name: {key: value}}``.
@@ -424,9 +434,16 @@ def load_effects_file(path, preset=None):
     Order, last wins: the chosen preset (``preset``, else the file's
     ``preset``), then ``[effects]``. Values merge key by key.
     """
-    with open(path, "rb") as f:
-        data = tomllib.load(f)
-    return resolve_effects(data, preset, where=str(path))
+    return resolve_effects(read_effects_file(path), preset, where=str(path))
+
+
+def file_presets(data, where="effects"):
+    """``{preset: {effect name: {key: value}}}`` from an effects file."""
+    presets = {}
+    for name, table in data.get("presets", {}).items():
+        presets[name] = {}
+        _merge(presets[name], table, f"{where} preset {name}")
+    return presets
 
 
 def resolve_effects(data, preset=None, where="effects"):
