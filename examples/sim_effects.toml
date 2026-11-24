@@ -1,0 +1,18 @@
+# Starting state of the sim effects: copy to the startup dir as
+# sim_effects.toml. See docs/sim-control.md.
+#
+# Order, last wins: code defaults, the preset (--effects-preset or
+# NBS_SIM_EFFECTS_PRESET, else `preset` below), then [effects].
+
+preset = "clean"
+
+[presets.clean]                # nothing on beyond the defaults
+
+[presets.composition-run2]
+"manipulator.charging" = { enable = true, scale = 1.0 }
+
+[presets.leaky-endstation]
+"es_pressure.leak" = { enable = true, pressure = 5e-6 }
+
+[effects]                      # overrides on top of the preset
+"beam.dump" = { enable = false }

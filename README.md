@@ -99,6 +99,24 @@ Devices in an extra process get their beam from the beam map IOC
 manipulator's `Sim:SampleID` and `Sim:Overlap` PVs (`nbs_sim.sdk.SampleInput`).
 Without a beam map they see a fixed beam.
 
+## Sim control: faults and scenarios
+
+Devices have switchable **effects** (beam dump, vacuum leak, stuck shutter,
+frozen detector, motor stall, encoder offset, ...) served as `SIMCTL:` PVs.
+A `sim_effects.toml` in the startup dir sets their starting state, with named
+presets (`--effects-preset`, or `NBS_SIM_EFFECTS_PRESET`):
+
+```bash
+nbs-sim-ctl list                                  # every effect, with parameters
+nbs-sim-ctl enable es_pressure.leak pressure=5e-6
+nbs-sim-ctl disable es_pressure.leak
+nbs-sim-scenario run my-scenario.toml --log injections.jsonl
+```
+
+See [docs/sim-control.md](docs/sim-control.md) for the effects, PVs, file
+formats and how to add an effect, and [examples/](examples/) for an effects
+file and a scenario.
+
 ## How it works
 
 - `nbs_sim.beamline:main` parses CLI arguments and loads device configuration.
@@ -133,6 +151,8 @@ flake8 src
 - `src/nbs_sim/load.py`: device factory helper used by autoload.
 - `src/nbs_sim/plugins.py`: sim classes from other packages' entry points.
 - `src/nbs_sim/sdk.py`: beam and sample inputs for sim devices.
+- `src/nbs_sim/effects.py`: switchable sim effects and their `SIMCTL:` PVs.
+- `src/nbs_sim/simctl/`: the `nbs-sim-ctl` and `nbs-sim-scenario` tools.
 - `src/nbs_sim/devices/`: simulation device implementations.
 
 ## Notes
