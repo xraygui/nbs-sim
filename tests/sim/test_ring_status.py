@@ -75,3 +75,11 @@ def test_custom_modes():
     assert dev.current_mode() == "Unscheduled Ops"
     with pytest.raises(ValueError, match="Bogus"):
         make(modes=modes, failure="Bogus")
+
+
+def test_modes_are_the_nsls2_modes():
+    # As nbs-agents' beamline-assistant skill spells them
+    assert RING_MODES == (
+        "Operations", "Unscheduled Ops", "Decay Mode Ops", "Beamline Studies",
+        "Setup", "Accel Studies", "Failure", "Maintenance", "Shutdown",
+    )

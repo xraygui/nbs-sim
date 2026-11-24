@@ -128,7 +128,20 @@ class RingCurrent(PVGroup):
         await instance.write(value=value)
 
 
-RING_MODES = ("Operations", "Beam Studies", "Maintenance", "Shutdown", "Failure")
+# NSLS-II operating modes, spelled as nbs-agents' beamline-assistant skill
+# spells them. Only Operations, Unscheduled Ops and Decay Mode Ops mean beam
+# for users.
+RING_MODES = (
+    "Operations",
+    "Unscheduled Ops",
+    "Decay Mode Ops",
+    "Beamline Studies",
+    "Setup",
+    "Accel Studies",
+    "Failure",
+    "Maintenance",
+    "Shutdown",
+)
 
 
 class RingStatus(PVGroup):
