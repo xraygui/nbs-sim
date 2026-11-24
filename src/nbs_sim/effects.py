@@ -23,6 +23,7 @@ See docs/sim-control.md for the full contract.
 import inspect
 import json
 import logging
+import math
 import re
 import time
 import zlib
@@ -84,8 +85,12 @@ class _EnableChannel(ChannelInteger):
         return int(bool(data))
 
     async def write(self, value, **kwargs):
+        old = self.value
         result = await super().write(value, **kwargs)
-        await self._effect._written("enable", self.value)
+        # Writing 1 to an effect that is already on is not a change: it
+        # mustn't restart a leak's ramp or a dump's refill timer
+        if self.value != old:
+            await self._effect._written("enable", self.value)
         return result
 
 
@@ -100,8 +105,10 @@ class _ParamChannel(ChannelDouble):
         return self._param.clamp(data)
 
     async def write(self, value, **kwargs):
+        old = self.value
         result = await super().write(value, **kwargs)
-        await self._effect._written(self._param.name, self.value)
+        if self.value != old:
+            await self._effect._written(self._param.name, self.value)
         return result
 
 
@@ -406,7 +413,7 @@ class EffectRegistry:
         pvdb = {}
         for name in self.names():
             pvdb.update(self.effects[name].channels())
-        text = json.dumps(self.manifest())
+        text = json.dumps(self.manifest(), separators=(",", ":"))
         if len(text.encode()) > MANIFEST_MAX_LENGTH:
             raise ValueError(
                 f"Effect manifest is {len(text)} bytes, over {MANIFEST_MAX_LENGTH}"
@@ -480,6 +487,8 @@ def parse_duration(value):
     if isinstance(value, bool):
         raise ValueError(f"Bad duration {value!r}")
     if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise ValueError(f"Bad duration {value!r}")
         if value < 0:
             raise ValueError(f"Negative duration {value!r}")
         return float(value)

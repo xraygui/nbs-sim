@@ -262,3 +262,34 @@ def test_parse_errors(step, message):
 
     with pytest.raises(ScenarioError, match=message):
         Scenario.from_toml(tomllib.loads(f'[scenario]\nname = "x"\n[[step]]\n{step}\n'))
+
+
+def test_restore_leaves_effects_that_were_already_on():
+    runner, client, clock, events = setup("""
+[scenario]
+name = "default-on"
+restore = true
+[[step]]
+at = 0
+set = { "manipulator.charging" = { enable = true }, "beam.dump" = { enable = true } }
+""")
+    client.values["SIMCTL:manipulator:charging:Enable"] = 1
+    client.values["SIMCTL:beam:dump:Enable"] = 0
+    runner.run()
+    assert client.values["SIMCTL:manipulator:charging:Enable"] == 1
+    assert client.values["SIMCTL:beam:dump:Enable"] == 0
+    assert [e["effect"] for e in events if e["event"] == "restore"] == ["beam.dump"]
+
+
+def test_an_interrupted_enable_is_still_restored():
+    runner, client, clock, events = setup(BASIC)
+    real_put = client.put
+
+    def put(pv, value):
+        real_put(pv, value)
+        if pv == "SIMCTL:beam:dump:Enable" and value == 1:
+            raise Aborted()
+
+    client.put = put
+    assert runner.run() == "abort"
+    assert client.values["SIMCTL:beam:dump:Enable"] == 0

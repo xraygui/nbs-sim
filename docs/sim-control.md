@@ -245,8 +245,8 @@ Choices the plan left open, and deviations from it:
    resets every effect of those processes to its default, then applies the
    preset. A preset no sim knows is a validation error.
 5. **Restore** disables the effects that the scenario's steps or preset
-   switched on and that are still on; it doesn't restore parameters, and
-   doesn't touch default-on effects that the preset merely reset.
+   switched on from off and that are still on; it doesn't restore
+   parameters, and doesn't touch effects that were already on.
 6. **Repeatable runs.** Devices keep their own `numpy` generators (`rng`),
    reseeded from `(seed, crc32(owner))`; a Seed write also seeds the global
    `numpy.random` and restarts the ring current's 300 s sawtooth. Two runs
@@ -261,9 +261,20 @@ Choices the plan left open, and deviations from it:
    `time_scale` and `dry_run`. In a dry run `when` steps are not evaluated.
 9. **`--effects-preset` without an effects file** is an error.
    `nbs-sim-ctl --process NAME` adds to `main` rather than replacing it.
-10. **`beam.dump` lives in the main process only**; extra processes still
+10. **Manifest size.** The manifest is compact JSON and must fit in 65536
+    bytes, or the sim won't start. Each sim motor adds about 1 KB (its two
+    effects); the claude-pods profile is about 14 KB and the largest profile
+    checked (rsoxs) about 44 KB. C-based CA clients need
+    `EPICS_CA_MAX_ARRAY_BYTES` raised above the manifest's size to read it;
+    the caproto-based tools here don't.
+11. **Rewriting a value is not a change.** Writing `Enable` or a parameter
+    with the value it already has doesn't call `on_change` or touch
+    `ChangedAt`, so re-enabling a leak keeps its ramp and re-enabling a dump
+    keeps its refill timer. A scenario's restore only switches off effects
+    that were off before the scenario switched them on.
+12. **`beam.dump` lives in the main process only**; extra processes still
     serve their own `Manifest` and `Seed`.
-11. **caproto.** The manipulator's PV names contain `}`, which stock caproto
+13. **caproto.** The manipulator's PV names contain `}`, which stock caproto
     1.3.0 can't expand; the sim containers install
     `git+https://github.com/cjtitus/caproto.git@no_macros`. Tests that build
     a manipulator skip on stock caproto; run them with the fork on

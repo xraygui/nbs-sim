@@ -342,21 +342,29 @@ class Runner:
         logged = dict(values)
         if enable is not None:
             logged = {"enable": int(bool(enable)), **logged}
+        # Restore switches off only what the steps or the preset switched on,
+        # not effects that were already on (by default, or by hand). Noted
+        # before the write, so an interrupted write is still restored.
+        if enable and log and name not in self.enabled and not self._is_on(name):
+            self.enabled.append(name)
         try:
             self._write(pvs)
         except SimCtlError as e:
             self.event("set", step=step, effect=name, values=logged, pvs=pvs,
                        ok=False, error=str(e))
             raise
-        # Only what the steps or the preset turn on is restored, not
-        # effects that are on by default
-        if enable and log:
-            if name not in self.enabled:
-                self.enabled.append(name)
-        elif enable is not None and not enable and name in self.enabled:
+        if enable is not None and not enable and name in self.enabled:
             self.enabled.remove(name)
         if log:
             self.event("set", step=step, effect=name, values=logged, pvs=pvs)
+
+    def _is_on(self, name):
+        """Whether the effect is on now (its default if it can't be read)."""
+        entry = self.catalog.find(name)
+        try:
+            return bool(self.client.get(f"{entry['pv_prefix']}Enable"))
+        except (SimCtlError, TypeError, ValueError):
+            return bool(entry["enable"])
 
     def _restore(self):
         for name in list(self.enabled):

@@ -182,3 +182,27 @@ def test_charging_disabled_removes_the_baseline():
     assert ioc.sample_yield(280, fwhm=0) == 1.5
     asyncio.run(manip.charging_effect.set(enable=False))
     assert ioc.sample_yield(280, fwhm=0) == 1.0
+
+
+def test_re_enabling_a_leak_keeps_its_ramp():
+    ioc = make_ioc(es_pressure=GAUGE)
+    gauge = ioc.devices["es_pressure"]
+    asyncio.run(gauge.leak.set(enable=True, ramp_s=100))
+    gauge._leak_start = time.monotonic() - 500
+    asyncio.run(gauge.leak.set(enable=True, pressure=2e-5))
+    assert gauge.target() == pytest.approx(2e-5)
+
+
+def test_re_enabling_a_dump_keeps_its_refill_timer():
+    ioc = make_ioc()
+
+    async def run():
+        await ioc.dump.set(enable=True, refill_after_s=0.3)
+        task = ioc._refill_task
+        await asyncio.sleep(0.1)
+        await ioc.dump.set(enable=True)
+        assert ioc._refill_task is task
+        await asyncio.sleep(0.35)
+        assert not ioc.dump.enabled
+
+    asyncio.run(run())

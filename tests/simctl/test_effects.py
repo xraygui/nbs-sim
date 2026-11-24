@@ -192,7 +192,23 @@ def test_parse_duration(text, seconds):
     assert parse_duration(text) == seconds
 
 
-@pytest.mark.parametrize("text", ["", "5x", "m", "-3", "1h foo", True])
+@pytest.mark.parametrize("text", ["", "5x", "m", "-3", "1h foo", True, "nan", "inf",
+                                  float("inf")])
 def test_parse_duration_rejects(text):
     with pytest.raises(ValueError):
         parse_duration(text)
+
+
+def test_rewriting_the_same_value_is_not_a_change():
+    effect = leak()
+    registry(effect)
+    calls = []
+    effect.on_change = lambda e, changed: calls.append(changed)
+
+    async def run():
+        await effect.set(enable=True)
+        await effect.enable_channel.write(1)
+        await effect.set(enable=True, pressure=2e-5)
+
+    asyncio.run(run())
+    assert calls == [{"enable": 1}, {"pressure": 2e-5}]
