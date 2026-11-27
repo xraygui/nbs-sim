@@ -1,0 +1,10 @@
+# Sim overlay (claude-pods startup/beam_map.sim.toml as of 2026-11-21).
+
+[beam]
+flux = { pv = "NBS_SIM:Real-I" }   # sim ring current (mA); 0 after a dump
+
+[nodes.mono]
+# The exit slit isn't in the optics layout yet, so its linear ramp stays here.
+transmission = { pv = "NBS_SIM:eslit:transmission" }
+energy = { pv = "XF:07ID1-OP{Mono:PGM1-Ax::ENERGY_MON" }
+bandwidth = { pv = "NBS_SIM:eslit:Resolution" }
