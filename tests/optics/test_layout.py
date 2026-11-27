@@ -1,5 +1,5 @@
 import pytest
-from helpers import CHAIN, EXAMPLE, SOURCE, example_map, layout
+from optics_helpers import CHAIN, EXAMPLE, SOURCE, example_map, layout
 
 from nbs_sim.optics.layout import LayoutError, default_layout, load_layout, parse_layout
 

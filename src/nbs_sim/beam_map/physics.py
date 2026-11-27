@@ -11,6 +11,10 @@ inputs of a sim overlay.
   or upstream, that sets them. Where none does, energy is NaN and bandwidth
   0.
 
+With an optics layout (``nbs_sim.optics``), ``extra_transmission`` gives
+each covered node's geometric clipping, which multiplies into its own
+transmission, so every Flux downstream includes it.
+
 A disconnected input fails safe outside sim mode, as for the status: the
 transmission is 0 and the flux 0. In sim mode a disconnected transmission is
 ignored (1), but a disconnected source flux is still 0, since there is
@@ -60,11 +64,13 @@ def _nearest(table, path, values, unset):
     return unset
 
 
-def compute_physics(bmap, status, values, sim=False):
+def compute_physics(bmap, status, values, sim=False, extra_transmission=None):
     """
     Return a dict of node name to NodePhysics, and the source flux.
 
     ``status`` is the map's ``compute_status`` result for the same values.
+    ``extra_transmission`` (node -> factor) multiplies into nodes' own
+    transmissions; None leaves the result exactly as without it.
     """
     physics = bmap.physics
     if beam_off_reason(bmap, values, sim) is not None:
@@ -77,6 +83,10 @@ def compute_physics(bmap, status, values, sim=False):
     own = {
         name: _transmission(name, bmap, status, values, sim) for name in bmap.nodes
     }
+    if extra_transmission:
+        for name, t in extra_transmission.items():
+            if name in own and t == t:  # skip NaN
+                own[name] *= min(max(t, 0.0), 1.0)
     out = {}
     for name in bmap.nodes:
         upstream = bmap.ancestors(name)

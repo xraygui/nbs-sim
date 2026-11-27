@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 import pytest
-from helpers import EXAMPLE, engine, example_map, pv
+from optics_helpers import EXAMPLE, engine, example_map, pv
 
 pytest.importorskip("xrt")
 

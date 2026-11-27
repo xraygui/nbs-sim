@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 import pytest
-from helpers import engine, pv
+from optics_helpers import engine, pv
 
 from nbs_sim.optics.engine import source_sigmas
 
