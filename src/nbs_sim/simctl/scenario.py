@@ -310,7 +310,10 @@ class Runner:
             end = self.clock() + step.timeout / self.time_scale
         while True:
             try:
-                value = float(self.client.get(cond.pv))
+                if cond.is_string:
+                    value = self.client.get(cond.pv, as_string=True)
+                else:
+                    value = float(self.client.get(cond.pv))
             except (SimCtlError, TypeError, ValueError):
                 value = None
             if value is not None and cond.holds(value):

@@ -108,6 +108,10 @@ Deviations from the plan, and choices it left open:
 
 The sim hexapods serve X/Y/Z in mm and R/P/Yaw in mrad, with EGU set on the PVs, so every mirror input uses scale 1 with `units` noted in the layout. Which M3 axis is normal to its surface (Y is assumed) is open; the claude beamline has no physical counterpart.
 
+## Enum-name conditions (beam map)
+
+Map conditions (and a screen's `inserted`) accept a string with `eq` or `ne`, for example `{ pv = "SR-OPS{}Mode-Sts", eq = "Operations" }`. The map IOC monitors such PVs as strings, so an enum compares by state name. The value is kept under `Condition.key` (the PV name plus ` (string)`), apart from any numeric use of the same PV. Scenario `when` steps read string conditions the same way.
+
 ## Sim mirror fix
 
 The sim hexapod axes (`nbs_sim.devices.mirrors`) used to be integer PVs with no units. Their `setpoint` redefinition also dropped the base class's putter and startup hook, so a pitch write was truncated and `MOVE_CMD` left every axis at 0. The axes are now float PVs (precision 4) with EGU set, the putters are re-attached, and moves land (`tests/optics/test_sim_mirrors.py`).

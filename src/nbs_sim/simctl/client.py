@@ -37,8 +37,13 @@ class CAClient:
             (self._pvs[name],) = self.ctx.get_pvs(name, timeout=self.timeout)
         return self._pvs[name]
 
-    def get(self, name):
+    def get(self, name, as_string=False):
         try:
+            if as_string:  # an enum's state name, say
+                resp = self._pv(name).read(
+                    timeout=self.timeout, data_type=ChannelType.STRING)
+                value = resp.data[0]
+                return value.decode() if isinstance(value, bytes) else str(value)
             resp = self._pv(name).read(timeout=self.timeout)
         except TimeoutError:
             raise SimCtlError(f"{name}: no response within {self.timeout} s")

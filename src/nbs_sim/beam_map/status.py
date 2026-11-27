@@ -1,7 +1,8 @@
 """
 Beam status of every node in a beamline map.
 
-``values`` maps each input PV name to its current value, or to None (or
+``values`` maps each input PV name (or, for a condition on a string,
+``Condition.key``) to its current value, or to None (or
 leaves it out) when the PV is disconnected. Outside sim mode a disconnected
 PV fails safe: a blocker blocks, a selection is not selected, and the beam
 is off. In sim mode a disconnected PV is ignored, because simulations often
@@ -22,14 +23,14 @@ class NodeStatus:
 def _blocked(node, values, sim):
     """Return the reason this node blocks the beam, or None."""
     for cond in node.blocked_when:
-        x = values.get(cond.pv)
+        x = values.get(cond.key)
         if x is None:
             if not sim:
                 return f"{node.name}: {cond.pv} disconnected"
         elif cond.holds(x):
             return f"{node.name} blocked: {cond.text(x)}"
     for cond in node.selected_when:
-        x = values.get(cond.pv)
+        x = values.get(cond.key)
         if x is None:
             if not sim:
                 return f"{node.name}: {cond.pv} disconnected"
@@ -41,7 +42,7 @@ def _blocked(node, values, sim):
 def beam_off_reason(bmap, values, sim):
     """Return the reason the global beam is off, or None."""
     for cond in bmap.beam_on:
-        x = values.get(cond.pv)
+        x = values.get(cond.key)
         if x is None:
             if not sim:
                 return f"beam off: {cond.pv} disconnected"

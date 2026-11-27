@@ -168,7 +168,7 @@ class Layout:
         for el in self.elements:
             inputs += el.inputs()
         pvs |= {i.pv for i in inputs if i.pv is not None}
-        pvs |= {el.inserted.pv for el in self.elements if el.inserted}
+        pvs |= {el.inserted.key for el in self.elements if el.inserted}
         return pvs
 
     def nodes(self):

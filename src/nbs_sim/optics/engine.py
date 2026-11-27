@@ -108,7 +108,7 @@ def resolve(layout, values):
             if el.inserted is None:
                 states.append((True,))
             else:
-                x = values.get(el.inserted.pv)
+                x = values.get(el.inserted.key)
                 states.append((x is not None and el.inserted.holds(x),))
         else:
             states.append(())

@@ -18,7 +18,11 @@ A condition is a table with ``pv`` and exactly one comparison::
     { pv = "NBS_SIM:fe_shutter:Pos-Sts", eq = 1 }
     { pv = "XF:07IDA-OP{Mir:M1-Ax:X}Mtr_MON", between = [10, 20] }
 
-``between`` is inclusive and takes its bounds in either order.
+``between`` is inclusive and takes its bounds in either order. ``eq`` and
+``ne`` also take a string, compared with the PV's string value, which for an
+enum PV is the state name::
+
+    { pv = "SR-OPS{}Mode-Sts", eq = "Operations" }
 
 A sim overlay file adds physics inputs to a map, for the beam IOC's flux,
 energy and bandwidth PVs (see ``physics``). It names no conditions, so it
@@ -73,6 +77,22 @@ _OVERLAY_NODE_KEYS = {"transmission", "energy", "bandwidth"}
 _INPUT_KEYS = {"pv", "scale", "value"}
 # The physics PVs put the source flux under this name, beside the nodes.
 SOURCE = "Source"
+# Values of PVs read as strings (enum names) are kept under the PV name plus
+# this suffix, apart from the same PV's numeric value. PV names have no
+# spaces, so the keys can't clash.
+STRING_SUFFIX = " (string)"
+
+
+def string_key(pv):
+    return pv + STRING_SUFFIX
+
+
+def is_string_key(key):
+    return key.endswith(STRING_SUFFIX)
+
+
+def key_pv(key):
+    return key[: -len(STRING_SUFFIX)] if is_string_key(key) else key
 
 
 @dataclass(frozen=True)
@@ -81,7 +101,18 @@ class Condition:
     op: str
     value: object
 
+    @property
+    def is_string(self):
+        return isinstance(self.value, str)
+
+    @property
+    def key(self):
+        """Where this condition's PV value lives in a values dict."""
+        return string_key(self.pv) if self.is_string else self.pv
+
     def holds(self, x):
+        if self.is_string:
+            return _OPS[self.op](str(x).strip(), self.value)
         if self.op == "between":
             lo, hi = sorted(self.value)
             return lo <= x <= hi
@@ -89,6 +120,8 @@ class Condition:
 
     def text(self, x):
         """Describe the condition's PV and its current value."""
+        if self.is_string:
+            return f"{self.pv} = {x}"
         return f"{self.pv} = {x:g}"
 
     def describe(self):
@@ -96,6 +129,8 @@ class Condition:
         if self.op == "between":
             lo, hi = sorted(self.value)
             return f"{self.pv} between {lo:g} and {hi:g}"
+        if self.is_string:
+            return f"{self.pv} {_SYMBOLS[self.op]} {self.value!r}"
         return f"{self.pv} {_SYMBOLS[self.op]} {self.value:g}"
 
 
@@ -168,7 +203,7 @@ class BeamMap:
         conds = list(self.beam_on)
         for node in self.nodes.values():
             conds += node.blocked_when + node.selected_when
-        pvs = {c.pv for c in conds}
+        pvs = {c.key for c in conds}
         if self.physics is not None:
             pvs |= {i.pv for i in self.physics.inputs() if i.pv is not None}
         return pvs
@@ -202,6 +237,9 @@ def parse_condition(spec, where="condition"):
         if not isinstance(value, list) or len(value) != 2:
             raise MapError(f"{where}: between needs [low, high], got {value!r}")
         value = tuple(_number(v, where) for v in value)
+    elif isinstance(value, str):
+        if op not in ("eq", "ne"):
+            raise MapError(f"{where}: only eq and ne compare strings, not {op}")
     else:
         value = _number(value, where)
     return Condition(spec["pv"], op, value)

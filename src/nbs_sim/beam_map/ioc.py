@@ -47,7 +47,16 @@ from ..channels import (
     ReadOnlyInteger,
     ReadOnlyString,
 )
-from .mapfile import SOURCE, MapError, Physics, default_overlay, load_map
+from .mapfile import (
+    SOURCE,
+    MapError,
+    Physics,
+    default_overlay,
+    is_string_key,
+    key_pv,
+    load_map,
+    string_key,
+)
 from .physics import compute_physics, same
 from .status import compute_status
 
@@ -234,7 +243,7 @@ class MapIOC:
     async def monitor(self, async_lib):
         """Startup hook: subscribe to every input PV and track it."""
         if self.sim:
-            for pv in sorted(self.values):
+            for pv in sorted({key_pv(k) for k in self.values}):
                 log.info("Sim mode: %s is ignored while disconnected", pv)
         if self.layout is not None and self._optics_task is None:
             self._optics_task = asyncio.ensure_future(self.optics_loop())
@@ -242,8 +251,18 @@ class MapIOC:
         if not self.values:
             return
         ctx = Context()
+        numeric = [k for k in self.values if not is_string_key(k)]
+        strings = [k for k in self.values if is_string_key(k)]
+        watches = []
+        if numeric:
+            watches.append(self._watch(ctx, numeric, ChannelType.DOUBLE, False))
+        if strings:
+            watches.append(self._watch(ctx, strings, ChannelType.STRING, True))
+        await asyncio.gather(*watches)
+
+    async def _watch(self, ctx, keys, data_type, as_string):
         async for event, context, data in ctx.monitor(
-            *self.values, data_type=ChannelType.DOUBLE
+            *[key_pv(k) for k in keys], data_type=data_type
         ):
             if event == "connection":
                 name = context.name
@@ -252,12 +271,13 @@ class MapIOC:
                     continue
             else:
                 name = context.pv.name
-            await self.handle(name, data)
+            await self.handle(string_key(name) if as_string else name, data)
 
     async def handle(self, name, data):
         """
-        Take one update for input PV ``name``: an event with ``.data``, or
-        "disconnected". Never raises, so one bad update can't stop the
+        Take one update for input ``name`` (a PV name, or a string key from
+        ``mapfile.string_key`` for a PV read as a string): an event with
+        ``.data``, or "disconnected". Never raises, so one bad update can't stop the
         monitoring and freeze the statuses; a value that can't be read
         counts as unknown, which fails safe.
         """
@@ -265,6 +285,11 @@ class MapIOC:
             if isinstance(data, str):  # "disconnected"
                 self.values[name] = None
                 log.warning("%s disconnected", name)
+            elif is_string_key(name):
+                value = data.data[0]
+                self.values[name] = (
+                    value.decode() if isinstance(value, bytes) else str(value)
+                ).strip()
             else:
                 try:
                     self.values[name] = float(data.data[0])
