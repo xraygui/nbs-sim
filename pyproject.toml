@@ -33,6 +33,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Ray-traced beam optics (beam_optics.sim.toml with backend = "xrt").
+xrt = [
+    "xrt>=2.0",
+]
 dev = [
     "pytest",
     "pytest-asyncio",

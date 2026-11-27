@@ -1,6 +1,6 @@
 # xrt optics prototype (claude beamline)
 
-Feasibility prototype for `docs/xrt-optics-feasibility.md`. The files are not part of the `nbs_sim` package, and xrt is not a dependency.
+Feasibility prototype for `docs/xrt-optics-feasibility.md`. The real implementation is `nbs_sim.optics` (`docs/beam-optics.md`). The files are not part of the `nbs_sim` package, and xrt is not a dependency.
 
 - `claude_xrt.py`: the plan's appendix A.7 claude layout in xrt 2.0, with incremental re-tracing (`propagate(start=element)`).
 - `linear_ref.py`: the plan's linear macro-particle model on the same geometry, as a reference.

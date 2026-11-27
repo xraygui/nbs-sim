@@ -1,0 +1,129 @@
+# Beam optics in the sim
+
+The beam map IOC can trace the beam through a beamline's optics and serve where the beam is, how big it is, and how much of it the slits and mirrors pass. This implements Steps A and B of `docs/plans/beam-positioning-plan.md`. It has two tracing backends: a numpy linear model, and xrt ray tracing used as a library. The background and measurements are in `docs/xrt-optics-feasibility.md`.
+
+## Turning it on
+
+Put a `beam_optics.sim.toml` beside `beam_map.toml`. In sim mode (`--sim` or `NBS_SIM_MODE=1`), `nbs-map-ioc` loads it, as it does `beam_map.sim.toml`. You can also name a layout with `--optics FILE`, or turn optics off with `--no-optics`. Without a layout, the IOC behaves exactly as before.
+
+```bash
+nbs-map-ioc --sim --map examples/claude-optics/beam_map.toml
+python -m nbs_sim.optics.engine --map examples/claude-optics/beam_map.toml \
+    --layout examples/claude-optics/beam_optics.sim.toml [--backend xrt]
+```
+
+For the xrt backend, install the extra (`pip install nbs-sim[xrt]`) and set `[optics] backend = "xrt"`. xrt then runs in a worker process that the IOC spawns. Its own EPICS server (`DynamicBeamline`) is not used.
+
+## Layout file
+
+`examples/claude-optics/beam_optics.sim.toml` is a complete example. The schema is in the docstring of `src/nbs_sim/optics/layout.py`.
+
+- `[optics]`: `version = 1`, `backend` (`linear` or `xrt`), `n_particles` (4000), `seed` (1), `update_period_s` (0.1), `profile_bins` (`[nx, ny]`, 64 x 64) and `worker`.
+  - `worker` is `auto` (a process for xrt, inline for linear), `inline` or `process`.
+- `[source]`: `node`, `s`, `undulator_length_m`, `energy` (an input in eV), `sigma_e = { x_mm, xp_mrad, y_mm, yp_mrad }` and `bandwidth_rel`.
+  - The photon size `sqrt(2 lambda L) / 4 pi` and divergence `sqrt(lambda / 2 L)` combine in quadrature with the electron beam, so the beam's size changes with energy.
+- `[[element]]`: `name` (no `.`, `:` or spaces), `node` (a map node), `type`, `s` (m), and the type's keys:
+  - `mirror`: `plane` (`x` or `y`), `side` (+1 or -1), `theta_mrad`, `length_mm`, `width_mm`, and the inputs `pitch`, `translation`, `roll`, `focal_x_m` and `focal_y_m`. With either focal length set, xrt uses a toroid.
+  - `slit`: the inputs `top`, `bottom`, `inboard` and `outboard`, as blade edges in beam-frame mm. A missing blade is open.
+  - `aperture`: `shape` (`rect` or `ellipse`), `half_x_mm` and `half_y_mm`.
+  - `screen`: `inserted` (a map condition), `extent_mm = [xmin, xmax, ymin, ymax]`, `bins` and `blur_mm`.
+  - `marker`: an observation point, for example the sample.
+- **Inputs** are `{ pv, scale, sign, nominal, default }`, giving the value `sign * scale * (raw - nominal)`, or a fixed `{ value }`. `default` stands in while the PV is unknown. Without one, a mirror input counts as 0 (nominal), a blade as open and the energy as 500 eV.
+
+**Validation.** Every node must be in the map, and element names must be unique. `s` must increase strictly from the source. Each element's node must be the previous element's node or downstream of it, so the elements follow one path of the map. Unknown keys are errors.
+
+## Conventions
+
+The beam frame is z downstream, y up and x outboard. All of it follows the nominal beam, which is always at x = x' = y = y' = 0. Units are s in m, positions in mm and angles in mrad.
+
+A mirror deflects in `plane` toward `side`, by twice its grazing angle. The outgoing frame is the incoming one rotated with the beam. In that frame, on the deflection-plane coordinate u (the other plane is v):
+
+| Input | Effect |
+| --- | --- |
+| (any mirror) | image inversion: u -> -u, u' -> -u' |
+| pitch Δ (+ = larger grazing angle) | u' += side * 2Δ |
+| translation d (+ = toward the beam) | u += side * 2d cos θ |
+| roll ρ (+ = right-handed about the downstream axis) | v' += side * 2ρ sin θ for plane x, and -side * 2ρ sin θ for plane y |
+| focal lengths f_u, f_v (thin lens) | u' -= (u - side * d) / f_u, v' -= v / f_v |
+| length L | lost unless \|u_in - side * d\| <= (L/2) sin θ |
+| width W | lost unless \|v\| <= W/2 |
+
+These are the linear backend's maps. Every sign and magnitude in the table is tested against xrt's ray tracing (`tests/optics/test_xrt.py`), for both planes and both sides.
+
+## PVs
+
+These are added to the map IOC under its prefix, and are all read-only.
+
+| PV | Meaning |
+| --- | --- |
+| `N:CenX`, `N:CenY` | beam centroid at the exit of node N's last element, mm |
+| `N:AngX`, `N:AngY` | centroid angle, mrad |
+| `N:SigX`, `N:SigY` | RMS size, mm |
+| `N:DivX`, `N:DivY` | RMS divergence, mrad |
+| `N:Transmission` | now includes node N's geometric clipping. Flux downstream includes it too |
+| `<screen>:Profile` | ny * nx float waveform, row-major, row 0 at ymin. It sums to the fraction of the source weight on the screen, and is zeros while the screen is out |
+| `<screen>:ProfileShape`, `:ProfileExtent`, `:Inserted` | `[ny, nx]`, `[xmin, xmax, ymin, ymax]` (mm), Off/On |
+
+Moments and Transmission exist only for nodes with layout elements. As with `SIMCTL:`, they are diagnostics for scoring and debugging, kept out of the agent's view (devices.toml and the KB). A camera would show `Profile` times the screen node's `Flux`.
+
+## How it runs
+
+- The IOC watches the layout's input PVs together with the map's. An optics input only marks the beam dirty.
+- A loop recomputes the beam at most every `update_period_s` and writes only the PVs that changed. A profile is rewritten only when its bytes change.
+- The linear backend runs inline, in under 3 ms for the example. The xrt backend runs in a spawned worker process, so tracing never blocks CA. The IOC sends a snapshot of input values and awaits the result. A dead or hung worker (no answer in 10 s) is restarted on the next update, and the error is logged.
+- The xrt backend caches each element's outgoing rays and re-traces from the first element whose resolved inputs changed. It re-traces from the source when the energy changes.
+
+**Measured on grettir** (claude example, 4000 particles, the IOC plus its worker, M1 pitch written at 10 Hz for 30 s, as during a continuous scan):
+
+| Backend | Idle | Scanning at 10 Hz |
+| --- | --- | --- |
+| linear | 0.3% of a core | 7.9% |
+| xrt | 0.4% | 16.3% |
+
+## Decisions
+
+Deviations from the plan, and choices it left open:
+
+1. **Two backends.** The linear backend is the default and the dependency-free fallback. Its maps are tested against xrt, which takes the place of the plan's exact 2D reflection helper as the reference.
+2. **xrt is a library, not an IOC.** nbs-sim builds the xrt `BeamLine` from the layout and serves the plan's PVs with caproto. xrt's `DynamicBeamline` exposes xrt's own element parameters, not beam moments or motor PVs, and it would bring EPICS base (pythonSoftIOC) into the sim.
+3. **The engine stays inside the map IOC; xrt tracing runs in a worker process** that the IOC owns. The plan's Phase 1b split into a separate process is not needed for CPU (see the measurements).
+4. **The optics trace geometry only.** Shutters, screens and branch selection block the beam through the map's own status and Flux, not in the optics. Moments therefore show where the beam would be even while a shutter is shut, and Flux says whether there is any. A screen's `inserted` condition only gates its Profile and Inserted PVs; its node's `blocked_when` does the blocking.
+5. **One path.** Elements must follow one path of the map. Branched layouts (an element on each branch after M3) are not supported yet.
+6. **Moments only for nodes with elements.** The plan also proposed drifting the beam to nodes without elements; that's left out.
+7. **Signs that the plan left to the reference test:**
+   - Focusing mirror: the lens centre moves by side * d with translation d, so translating a focusing mirror adds a kick of -side * d / f.
+   - Mirror length: the clipping window moves by side * d.
+   - Roll: positive roll is right-handed about the downstream axis. xrt's own roll is the opposite, because its frame (x, beam, up) swaps two axes, so the xrt backend passes -ρ.
+8. **xrt geometry.** Each beam segment between mirrors has its own straight frame, and the traced rays are rotated after each mirror. xrt traces the source (a `GeometricSource` with the linear model's sizes, shone once per energy with the layout seed, so results are deterministic) and the mirrors (`OE` or `ToroidMirror`, with no material, so reflectivity is 1). Slits, apertures, screens and markers are exact plane crossings computed in nbs-sim.
+9. **Mirror additions to the schema:** `side` and `width_mm`. Inputs gained `default`. `[optics]` gained `backend` and `worker`.
+10. **Double-counting warning.** It fires only when an overlay transmission and a `slit` element share a node. The claude example's fixed mono aperture and the overlay's exit-slit transmission model different things, so both stay.
+
+## Example placeholders
+
+`examples/claude-optics` holds the claude map from claude-pods with the plan's A.5 additions (fe_slits, fs1, fs_es), the claude overlay, and the A.7 layout. These numbers in it are invented and marked PLACEHOLDER:
+- element distances
+- undulator length and electron beam sizes
+- grazing angles, mirror lengths and widths
+- M3's focal lengths
+
+The sim hexapods carry no units, so pitch readbacks are taken as mrad and translations as mm (scale 1). Check this against the real SST hexapods before trusting magnitudes. Which M3 axis is normal to its surface (Y is assumed) is also open.
+
+## Testing
+
+```bash
+# full suite (xrt tests skip without xrt); claude-pods qs env + caproto no_macros fork
+PYTHONPATH=<fork>:src ../claude-pods/.pixi/envs/qs/bin/python -m pytest tests -q -p no:cacheprovider
+# with xrt: a venv with xrt, pytest and the caproto fork
+PYTHONPATH=src .venv-xrt/bin/python -m pytest tests/optics tests/beam_map -q -p no:cacheprovider
+```
+
+The IOC tests use CA ports 28064/28065 on loopback.
+
+## Not done yet
+
+These are plan Steps C to F:
+- the `Screen` sim device and the adsim Peaks camera bridge
+- the beam at the sample in the manipulator (`BeamInput` fields)
+- optics effects (`m1.thermal_drift`, orbit, backlash, burn)
+- grating dispersion
+- the claude-pods port of the example, and a live trial

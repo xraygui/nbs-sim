@@ -2,6 +2,8 @@
 
 Question (Jamie): can the optics sim (`docs/plans/beam-positioning-plan.md`) be done in a way that's compatible with xrt, without duplicating xrt and without overloading grettir with ray tracing? Try an xrt version of the claude beamline first and measure it.
 
+**Status (2026-11-27): option 2 is implemented. See `docs/beam-optics.md`.**
+
 Prototype: `examples/xrt-optics/` (branch `t/xrt-optics`). It builds the plan's appendix A.7 claude layout in xrt 2.0.0 and benchmarks it against a plain-numpy version of the plan's linear model on the same geometry.
 
 ## Short answer
