@@ -423,19 +423,20 @@ class DelayedFakePositioner(FakePositioner):
         super().__init__(prefix, *args, **kwargs)
         self._pending_setpoint = self.initial_value
 
-    # Note: decorating FakePositioner.setpoint replaces the putter on the base
-    # class's pvproperty too, so every FakePositioner runs this body. Keep it
-    # self-contained (no DelayedFakePositioner-only methods).
-    @FakePositioner.setpoint.putter
+    # A setpoint of its own: decorating FakePositioner.setpoint.putter here
+    # would replace the putter on the base class's pvproperty, and every plain
+    # FakePositioner would then store setpoints without ever moving.
+    setpoint = pvproperty(name="-SP", value=0)
+
+    @setpoint.startup
+    async def setpoint(self, instance, async_lib):
+        await instance.write(self.initial_value)
+        await self.readback.write(self.initial_value)
+
+    @setpoint.putter
     async def setpoint(self, instance, value):
         """Store the setpoint without starting motion."""
-        if not (self.low_limit <= value <= self.high_limit):
-            raise ValueError(
-                f"Value {value} outside limits [{self.low_limit}, "
-                f"{self.high_limit}]"
-            )
-        self._pending_setpoint = value
-        return value
+        return self._store_setpoint(value)
 
     def _store_setpoint(self, value):
         if not (self.low_limit <= value <= self.high_limit):

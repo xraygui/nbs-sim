@@ -38,12 +38,36 @@ def test_fmb_pitch_move_lands(mirror_ioc, ca):
     assert wait_for(lambda: abs(mon.read(timeout=1).data[0] - 0.137) < 1e-9, timeout=10)
 
 
-def test_plain_positioners_start_and_take_setpoints(mirror_ioc, ca):
-    # A plain FakePositioner shares DelayedFakePositioner's putter (caproto
-    # attaches it to the base pvproperty); the IOC must start and accept it.
-    sp, rb, hp = ca.get_pvs("TEST:plain-SP", "TEST:plain-RB", "TEST:hex:P}Mtr_SP",
-                            timeout=5)
-    assert wait_for(lambda: rb.read(timeout=1).data[0] == 0)
+def test_plain_positioners_move(mirror_ioc, ca):
+    # DelayedFakePositioner used to replace FakePositioner's putter (caproto
+    # attaches putters to the pvproperty object), so plain positioners stored
+    # setpoints and never moved.
+    sp, rb, msp, mrb, hsp, hmon = ca.get_pvs(
+        "TEST:plain-SP", "TEST:plain-RB", "TEST:Phs:Mode-SP", "TEST:Phs:Mode-RB",
+        "TEST:hex:P}Mtr_SP", "TEST:hex:P}Mtr_MON", timeout=5)
+    assert wait_for(lambda: mrb.read(timeout=1).data[0] == 2)
     sp.write([2], wait=True, timeout=3)
-    hp.write([0.25], wait=True, timeout=3)
-    assert hp.read(timeout=2).data[0] == pytest.approx(0.25)
+    msp.write([3], wait=True, timeout=3)
+    hsp.write([0.25], wait=True, timeout=3)
+    assert wait_for(lambda: rb.read(timeout=1).data[0] == 2, timeout=10)
+    assert wait_for(lambda: mrb.read(timeout=1).data[0] == 3, timeout=10)
+    assert wait_for(lambda: hmon.read(timeout=1).data[0] == pytest.approx(0.25),
+                    timeout=10)
+
+
+def test_wiener_channel_ramps(mirror_ioc, ca):
+    sp, sense = ca.get_pvs("TEST:HV:u300}V-Set", "TEST:HV:u300}V-Sense", timeout=5)
+    assert wait_for(lambda: sense.read(timeout=1).data[0] == 0.0)
+    sp.write([1.0], wait=True, timeout=3)
+    assert wait_for(lambda: sense.read(timeout=1).data[0] == pytest.approx(1.0),
+                    timeout=10)
+
+
+def test_fmb_axis_waits_for_move_cmd(mirror_ioc, ca):
+    sp, mon = ca.get_pvs(f"{M1}-Ax:X}}Mtr_POS_SP", f"{M1}-Ax:X}}Mtr_MON", timeout=5)
+    assert wait_for(lambda: mon.read(timeout=1).data[0] == 0.0)
+    sp.write([0.5], wait=True, timeout=3)
+    import time
+
+    time.sleep(1.0)
+    assert mon.read(timeout=1).data[0] == 0.0

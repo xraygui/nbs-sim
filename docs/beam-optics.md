@@ -132,7 +132,7 @@ Map conditions (and a screen's `inserted`) accept a string with `eq` or `ne`, fo
 
 The sim hexapod axes (`nbs_sim.devices.mirrors`) used to be integer PVs with no units. Their `setpoint` redefinition also dropped the base class's putter and startup hook, so a pitch write was truncated and `MOVE_CMD` left every axis at 0. The axes are now float PVs (precision 4) with EGU set, the putters are re-attached, and moves land (`tests/optics/test_sim_mirrors.py`).
 
-Not fixed, and also pre-existing: `DelayedFakePositioner`'s putter replaces `FakePositioner`'s for every subclass. So plain `FakePositioner` devices store setpoints but never move. Those are the undulator phase mode in `energy.py`, `WienerPSChannel` and the non-FMB `HexapodMirror`.
+Also pre-existing, and fixed: `DelayedFakePositioner` decorated `FakePositioner.setpoint.putter`. caproto's `putter` replaces the putter on that pvproperty object, so every plain `FakePositioner` (the undulator phase mode in `energy.py`, the non-FMB `HexapodMirror`) stored setpoints and never moved. `DelayedFakePositioner` now has its own `setpoint`. `WienerPSChannel` defines its own setpoint and was never affected.
 
 ## Testing
 
