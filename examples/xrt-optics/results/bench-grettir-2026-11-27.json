@@ -1,0 +1,69 @@
+{
+ "host": "grettir (8 cores, 31 GB, no GPU/OpenCL device), load avg ~1.8 with pods running",
+ "date": "2026-11-27",
+ "threads": "OMP/OPENBLAS/MKL=1",
+ "xrt": "2.0.0",
+ "geometric": [
+  {
+   "engine": "xrt-geometric",
+   "nrays": 1000,
+   "full_ms": 3.8843550719320774,
+   "full_cpu_ms": 3.885945999999918,
+   "from_m1_ms": 3.4221550449728966,
+   "from_m3_ms": 2.0876959897577763,
+   "linear_full_ms": 0.2544037997722626
+  },
+  {
+   "engine": "xrt-geometric",
+   "nrays": 4000,
+   "full_ms": 8.11171717941761,
+   "full_cpu_ms": 8.112498000000024,
+   "from_m1_ms": 7.11666326969862,
+   "from_m3_ms": 4.256535321474075,
+   "linear_full_ms": 0.5340040661394596
+  },
+  {
+   "engine": "xrt-geometric",
+   "nrays": 10000,
+   "full_ms": 16.18813816457987,
+   "full_cpu_ms": 16.190117000000058,
+   "from_m1_ms": 15.227384865283966,
+   "from_m3_ms": 9.774667210876942,
+   "linear_full_ms": 1.2068701907992363
+  },
+  {
+   "engine": "xrt-geometric",
+   "nrays": 30000,
+   "full_ms": 49.61368814110756,
+   "full_cpu_ms": 49.610611000000304,
+   "from_m1_ms": 42.66745923087001,
+   "from_m3_ms": 28.103706892579794,
+   "linear_full_ms": 3.4557408653199673
+  },
+  {
+   "engine": "xrt-geometric",
+   "nrays": 100000,
+   "full_ms": 186.36360066011548,
+   "full_cpu_ms": 186.36171700000048,
+   "from_m1_ms": 211.72604197636247,
+   "from_m3_ms": 118.37603617459536,
+   "linear_full_ms": 21.465516183525324
+  }
+ ],
+ "undulator": [
+  {
+   "engine": "xrt-undulator",
+   "nrays": 1000,
+   "build_ms": 0.8393442258238792,
+   "full_ms": 264.869072008878,
+   "from_fe_ms": 7.320242002606392
+  },
+  {
+   "engine": "xrt-undulator",
+   "nrays": 4000,
+   "build_ms": 0.7285820320248604,
+   "full_ms": 689.6812915802002,
+   "from_fe_ms": 10.659337043762207
+  }
+ ]
+}
