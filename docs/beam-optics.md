@@ -106,7 +106,11 @@ Deviations from the plan, and choices it left open:
 - grazing angles, mirror lengths and widths
 - M3's focal lengths
 
-The sim hexapods carry no units, so pitch readbacks are taken as mrad and translations as mm (scale 1). Check this against the real SST hexapods before trusting magnitudes. Which M3 axis is normal to its surface (Y is assumed) is also open.
+The sim hexapods serve X/Y/Z in mm and R/P/Yaw in mrad, with EGU set on the PVs, so every mirror input uses scale 1 with `units` noted in the layout. Which M3 axis is normal to its surface (Y is assumed) is open; the claude beamline has no physical counterpart.
+
+## Sim mirror fix
+
+The sim hexapod axes (`nbs_sim.devices.mirrors`) used to be integer PVs with no units. Their `setpoint` redefinition also dropped the base class's putter and startup hook, so a pitch write was truncated and `MOVE_CMD` left every axis at 0. The axes are now float PVs (precision 4) with EGU set, the putters are re-attached, and moves land (`tests/optics/test_sim_mirrors.py`).
 
 ## Testing
 

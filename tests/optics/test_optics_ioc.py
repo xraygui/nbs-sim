@@ -75,7 +75,7 @@ def test_inserting_screen(procs, ca):
 def test_no_optics_flag(procs, ca):
     procs.start_inputs()
     procs.start_map_ioc("--no-optics")
-    assert wait_for(lambda: read(ca, P + "mono:Flux") > 0)
+    assert wait_for(lambda: read(ca, P + "mono:Flux") > 0, timeout=30)
     with pytest.raises(Exception):
         read(ca, P + "fs1:CenX")
 

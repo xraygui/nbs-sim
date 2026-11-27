@@ -380,7 +380,8 @@ class FakePositioner(PVGroup):
         # Cancel any existing motion
         if self._move_task is not None and not self._move_task.done():
             self._move_task.cancel()
-            await self.moving.write(0)
+            if hasattr(self, "moving"):
+                await self.moving.write(0)
             try:
                 await self._move_task
             except asyncio.CancelledError:
@@ -425,7 +426,9 @@ class DelayedFakePositioner(FakePositioner):
     @FakePositioner.setpoint.putter
     async def setpoint(self, instance, value):
         """Store the setpoint without starting motion."""
-        # Check limits
+        return self._store_setpoint(value)
+
+    def _store_setpoint(self, value):
         if not (self.low_limit <= value <= self.high_limit):
             raise ValueError(
                 f"Value {value} outside limits [{self.low_limit}, "
@@ -438,7 +441,8 @@ class DelayedFakePositioner(FakePositioner):
         """Start motion to the pending setpoint."""
         if self._move_task is not None and not self._move_task.done():
             self._move_task.cancel()
-            await self.moving.write(0)
+            if hasattr(self, "moving"):
+                await self.moving.write(0)
             try:
                 await self._move_task
             except asyncio.CancelledError:

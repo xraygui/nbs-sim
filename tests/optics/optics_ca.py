@@ -21,7 +21,10 @@ EXAMPLE = HERE.parents[1] / "examples" / "claude-optics"
 
 def spawn(args, extra_env=None):
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(SRC)
+    # keep any PYTHONPATH (e.g. the caproto no_macros fork, which PVGroups
+    # with '}' in PV names need)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(SRC)] + [p for p in [os.environ.get("PYTHONPATH")] if p])
     env.pop("NBS_SIM_MODE", None)
     env.update(extra_env or {})
     return subprocess.Popen([sys.executable, *args], env=env,

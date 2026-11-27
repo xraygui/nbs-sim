@@ -2,9 +2,8 @@
 # appendix A.7). Every number marked PLACEHOLDER is invented; see
 # docs/beam-optics.md. Units: s in m, mm, mrad, eV.
 #
-# Mirror readbacks: the sim hexapods (nbs_sim.devices.mirrors) start at 0 and
-# carry no units; pitch is taken as mrad and translation as mm (scale = 1).
-# Check against the real SST hexapod units before trusting magnitudes.
+# Mirror readbacks: the sim hexapods (nbs_sim.devices.mirrors) serve X/Y/Z in
+# mm and R/P/Yaw in mrad (EGU set on the PVs), so scale = 1 throughout.
 
 [optics]
 version = 1
@@ -42,9 +41,9 @@ side = 1                                              # toward +x (outboard)
 theta_mrad = 26.0                                     # PLACEHOLDER (~1.5 deg)
 length_mm = 500.0                                     # PLACEHOLDER
 width_mm = 40.0                                       # PLACEHOLDER
-pitch       = { pv = "XF:07IDA-OP{Mir:M1-Ax:P}Mtr_MON" }
-translation = { pv = "XF:07IDA-OP{Mir:M1-Ax:X}Mtr_MON" }
-roll        = { pv = "XF:07IDA-OP{Mir:M1-Ax:R}Mtr_MON" }
+pitch       = { pv = "XF:07IDA-OP{Mir:M1-Ax:P}Mtr_MON", units = "mrad" }
+translation = { pv = "XF:07IDA-OP{Mir:M1-Ax:X}Mtr_MON", units = "mm" }
+roll        = { pv = "XF:07IDA-OP{Mir:M1-Ax:R}Mtr_MON", units = "mrad" }
 
 [[element]]
 name = "fs1"
@@ -76,8 +75,8 @@ length_mm = 300.0                                     # PLACEHOLDER
 width_mm = 30.0                                       # PLACEHOLDER
 focal_x_m = 4.5                                       # 1/f = 1/45 + 1/5: focus at the sample
 focal_y_m = 4.5
-pitch       = { pv = "XF:07ID1-OP{Mir:M3ABC-Ax:P}Mtr_MON" }
-translation = { pv = "XF:07ID1-OP{Mir:M3ABC-Ax:Y}Mtr_MON" }
+pitch       = { pv = "XF:07ID1-OP{Mir:M3ABC-Ax:P}Mtr_MON", units = "mrad" }
+translation = { pv = "XF:07ID1-OP{Mir:M3ABC-Ax:Y}Mtr_MON", units = "mm" }
 # M3 X selects the branch in the beam map, so it isn't the normal
 # translation here; which hexapod axis is normal to M3's surface is open.
 
