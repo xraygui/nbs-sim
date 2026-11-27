@@ -139,8 +139,6 @@ def _parse_step(index, spec):
         if trigger != "when":
             raise ScenarioError(f"{where}: timeout only goes with when")
         step.timeout = _duration(spec["timeout"], f"{where} timeout")
-    if "set" not in spec and "put" not in spec:
-        raise ScenarioError(f"{where}: needs set or put")
     for name, values in spec.get("set", {}).items():
         if "." not in name:
             raise ScenarioError(f"{where}: effect names are <owner>.<effect>, got {name!r}")
@@ -324,6 +322,11 @@ class Runner:
             self.sleep(POLL)
 
     def _fire(self, step):
+        if not step.set and not step.put:
+            # A step that only waits, e.g. for a fault to play out before
+            # the scenario ends and restore switches it off
+            self.event("wait", step=step.index)
+            return
         for name, values in step.set.items():
             self._set(step.index, name, values)
         if step.put:
@@ -374,6 +377,10 @@ class Runner:
 
     def _restore(self):
         for name in list(self.enabled):
+            # Effects that switched themselves off (a dump's refill_after_s)
+            # need nothing
+            if not self.dry_run and not self._is_on(name):
+                continue
             pvs = self.catalog.pvs_for(name, False)
             try:
                 self._write(pvs)

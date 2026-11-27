@@ -145,6 +145,25 @@ set = { "beam.dump" = { enable = true, refill_after_s = 120 } }
     assert logged["pvs"]["SIMCTL:beam:dump:refill_after_s"] == 6.0
 
 
+def test_a_step_can_just_wait():
+    runner, client, clock, events = setup('''
+[scenario]
+name = "wait"
+restore = true
+[[step]]
+at = 0
+set = { "beam.dump" = { enable = true } }
+[[step]]
+when = { pv = "SIMCTL:beam:dump:Enable", eq = 0 }
+''')
+    clock.hooks.append(
+        lambda t: client.values.update({"SIMCTL:beam:dump:Enable": 0}) if t >= 1180 else None)
+    runner.run()
+    assert [e["event"] for e in events] == ["start", "set", "wait", "end"]
+    wait = [e for e in events if e["event"] == "wait"][0]
+    assert wait["t_rel"] == pytest.approx(180, abs=0.11) and wait["step"] == 2
+
+
 def test_late_at_fires_at_once():
     runner, client, clock, events = setup("""
 [scenario]
@@ -264,7 +283,6 @@ put = { "T:missing" = 1 }
 
 @pytest.mark.parametrize("step, message", [
     ('at = 1\nafter = 2\nput = { "a" = 1 }', "exactly one"),
-    ('at = 1', "set or put"),
     ('at = "1x"\nput = { "a" = 1 }', "Bad duration"),
     ('at = 1\ntimeout = 3\nput = { "a" = 1 }', "timeout only"),
     ('at = 1\nput = { "a" = 1 }\nfoo = 1', "unknown keys"),

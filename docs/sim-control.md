@@ -159,10 +159,23 @@ put = { "NBS_SIM:psh7:Cmd:Cls-Cmd" = 1 }                         # optional raw 
 ```
 
 Steps run in order. Each has exactly one trigger (`at`, `after` or `when`)
-and at least one of `set` or `put`; `set` is applied before `put`, and within
+and may have `set` and `put`; `set` is applied before `put`, and within
 an effect the parameters are written before `Enable`. An `at` already more
 than 0.5 s in the past fires at once and is logged as `late`. A `when` that
 times out skips its step's actions. A failed write aborts the scenario.
+
+A step with neither `set` nor `put` only waits (logged as `wait`). The
+scenario ends when its last step fires, and `restore` then switches off what
+it turned on, so end with a wait when a fault should play out first:
+
+```toml
+[[step]]
+at = "1m"
+set = { "beam.dump" = { enable = true, refill_after_s = 180 } }
+
+[[step]]                  # the dump switches itself off after 180 s
+when = { pv = "SIMCTL:beam:dump:Enable", eq = 0 }
+```
 
 `examples/scenarios/dump-and-leak.toml` runs against the test fixture sim:
 
@@ -181,8 +194,8 @@ JSON Lines, one object per event, from both tools:
  "pvs": {"SIMCTL:beam:dump:Enable": 1}, "ok": true, "error": null}
 ```
 
-`event` is one of `start`, `set`, `put`, `late`, `timeout`, `restore`, `end`
-or `abort`. `t_rel` is real seconds since the scenario started (null from the
+`event` is one of `start`, `set`, `put`, `wait`, `late`, `timeout`,
+`restore`, `end` or `abort`. `t_rel` is real seconds since the scenario started (null from the
 CLI). `step` is 0 for the seed and preset at start. A scorecard joins this
 log with the agent's own log by `t`.
 
