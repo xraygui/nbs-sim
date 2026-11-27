@@ -80,6 +80,22 @@ Moments and Transmission exist only for nodes with layout elements. As with `SIM
 | linear | 0.3% of a core | 7.9% |
 | xrt | 0.4% | 16.3% |
 
+## Live trial (claude-pods, 2026-11-27)
+
+The map IOC ran with claude-pods' `startup/beam_optics.sim.toml` (xrt backend; xrt installed by `map-ioc-start.sh`), with sim and map-ioc in `--dev`. M1 and M3 moved through their FMB `MOVE_CMD`, as staff would:
+
+| Step | Spot at fs1 | M3 transmission | Sample spot (x / σx / σy) | Sample flux ÷ source |
+| --- | --- | --- | --- | --- |
+| baseline | -0.024 mm | 0.995 | -0.014 mm / 18.6 µm / 6.1 µm | 0.249 |
+| M1 pitch +0.05 mrad | +0.476 | 0.913 | -0.302 / 23.0 / 12.0 | 0.228 |
+| M1 pitch +0.10 mrad | +0.976 | 0.480 | -0.593 / 22.6 / 18.1 | 0.120 |
+| M3 pitch +0.05 mrad | unchanged | 0.995 | +0.486 / 18.6 / 6.5 | 0.249 |
+| back to 0 | identical to baseline | | | |
+
+- Steering off-centre on the toroid grows the focus, an xrt aberration the linear model lacks.
+- i0 normalised to ring current followed the clipping (0.248 -> 0.121 -> 0.251).
+- CPU of the map IOC plus the xrt worker, in the container: 4.7% of a core idle, 21.3% during a 30 s M1 pitch scan (278 moves).
+
 ## Decisions
 
 Deviations from the plan, and choices it left open:
@@ -115,6 +131,8 @@ Map conditions (and a screen's `inserted`) accept a string with `eq` or `ne`, fo
 ## Sim mirror fix
 
 The sim hexapod axes (`nbs_sim.devices.mirrors`) used to be integer PVs with no units. Their `setpoint` redefinition also dropped the base class's putter and startup hook, so a pitch write was truncated and `MOVE_CMD` left every axis at 0. The axes are now float PVs (precision 4) with EGU set, the putters are re-attached, and moves land (`tests/optics/test_sim_mirrors.py`).
+
+Not fixed, and also pre-existing: `DelayedFakePositioner`'s putter replaces `FakePositioner`'s for every subclass. So plain `FakePositioner` devices store setpoints but never move. Those are the undulator phase mode in `energy.py`, `WienerPSChannel` and the non-FMB `HexapodMirror`.
 
 ## Testing
 
