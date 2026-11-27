@@ -36,3 +36,14 @@ def test_fmb_pitch_move_lands(mirror_ioc, ca):
     assert sp.read(timeout=2).data[0] == pytest.approx(0.137)
     move.write([1], wait=False)
     assert wait_for(lambda: abs(mon.read(timeout=1).data[0] - 0.137) < 1e-9, timeout=10)
+
+
+def test_plain_positioners_start_and_take_setpoints(mirror_ioc, ca):
+    # A plain FakePositioner shares DelayedFakePositioner's putter (caproto
+    # attaches it to the base pvproperty); the IOC must start and accept it.
+    sp, rb, hp = ca.get_pvs("TEST:plain-SP", "TEST:plain-RB", "TEST:hex:P}Mtr_SP",
+                            timeout=5)
+    assert wait_for(lambda: rb.read(timeout=1).data[0] == 0)
+    sp.write([2], wait=True, timeout=3)
+    hp.write([0.25], wait=True, timeout=3)
+    assert hp.read(timeout=2).data[0] == pytest.approx(0.25)
