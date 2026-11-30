@@ -24,9 +24,10 @@ so the driver starts with an empty PV name and stays disconnected until
 start (retrying until the IOC is up) and again whenever
 ``cam1:PvConnection_RBV`` stays Down, e.g. after the camera IOC restarts.
 
-pvaDriver hands the PV's current value to the first Acquire after a
-(re)connect, at once. So when ``PvConnection_RBV`` goes Up the bridge posts
-a fresh frame, keeping that value current.
+pvaDriver hands its first Acquire after a (re)connect the value queued when
+its monitor connected, at once. So the served value starts as a dark frame,
+and before each ``PvName`` write (which makes pvaDriver connect) the bridge
+posts a fresh render, waiting briefly for the camera's inputs first.
 
 Config: a TOML file of ``[[camera]]`` tables whose keys are
 ``render.CameraSpec`` fields.
@@ -191,6 +192,13 @@ class _Camera:
     def frame(self, exposure):
         return render(self.rays(), self.spec, exposure, self.scale(), self.rng)
 
+    def inputs_known(self):
+        """Whether every PV the frame depends on has a value."""
+        s = self.spec
+        names = [s.rays_pv, s.path_clear_pv, s.current_pv,
+                 (s.visible_when or {}).get("pv")]
+        return all(self.mon.get(n) is not None for n in names if n)
+
     def connected(self):
         """pvaDriver's PvConnection_RBV: True Up, False Down, None unknown."""
         v = self.mon.scalar(self.connection_pv)
@@ -268,7 +276,9 @@ class CameraBridge:
         self.mon = _Monitors(self.ctx)
         providers = {}
         for spec in self.specs:
-            pv = SharedPV(nt=NTNDArray(), initial=np.zeros((spec.ny, spec.nx), np.uint16))
+            # A dark frame, not zeros: pvaDriver may hand the value it finds
+            # at connect time to its first Acquire
+            pv = SharedPV(nt=NTNDArray(), initial=render(None, spec, 0.0))
             providers[spec.image_pv] = pv
             self.cameras.append(_Camera(spec, self.mon, pv, self.stop_event))
         if self.pva_conf is None:
@@ -282,6 +292,7 @@ class CameraBridge:
 
     DOWN_GRACE_S = 3.0      # PvConnection Down this long: write PvName again
     REANNOUNCE_S = 10.0     # at most this often
+    INPUTS_WAIT_S = 5.0     # wait this long for a camera's inputs before its first PvName
 
     def _announce(self, spec):
         """Write cam1:PvName so pvaDriver (re)connects to the bridge now.
@@ -299,7 +310,14 @@ class CameraBridge:
     def _supervise(self, cam):
         """Write PvName on start (retrying until the IOC is up), then again
         whenever pvaDriver stays disconnected."""
+        # Let the camera's inputs arrive, so the frame posted before the first
+        # PvName write (the value pvaDriver finds at connect) is current
+        end = time.monotonic() + self.INPUTS_WAIT_S
+        while not cam.inputs_known() and time.monotonic() < end:
+            if self.stop_event.wait(0.1):
+                return
         while not self.stop_event.is_set():
+            cam._post_current()
             if self._announce(cam.spec):
                 break
             if self.stop_event.wait(2.0):
@@ -311,6 +329,7 @@ class CameraBridge:
                 now = time.monotonic()
                 down_since = down_since or now
                 if now - down_since >= self.DOWN_GRACE_S and now - last >= self.REANNOUNCE_S:
+                    cam._post_current()
                     if self._announce(cam.spec):
                         last = now
             else:

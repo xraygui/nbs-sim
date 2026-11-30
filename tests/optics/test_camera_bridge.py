@@ -240,8 +240,11 @@ def test_disconnect_forgets_values(pvs, pva):
     bridge = run_bridge(spec(rays_pv="TSCR:Rays", visible_when={"pv": "TSCR:In-Sts", "eq": 1}))
     try:
         frames = Frames(pva, IMAGE)
+        # let the bridge see the screen and finish its first PvName announce
+        assert wait_for(lambda: bridge.mon.get("TSCR:Rays") is not None
+                        and bridge.mon.get("TSCR:In-Sts") is not None, timeout=15)
+        assert wait_for(lambda: pvs["PvNamePuts"].read().data[0] >= 1, timeout=15)
         n0 = settle(frames)
-        assert wait_for(lambda: bridge.mon.get("TSCR:Rays") is not None, timeout=15)
         trigger(pvs)
         assert wait_for(lambda: frames.count() > n0, timeout=3)
         assert frames.since(n0)[-1][1].max() > DARK + 100  # beam while connected
@@ -270,5 +273,33 @@ def test_zero_exposure_still_waits(pvs, pva):
         t0 = trigger(pvs)
         assert wait_for(lambda: frames.count() > n0, timeout=3)
         assert frames.since(n0)[0][0] - t0 >= 0.04
+    finally:
+        bridge.stop()
+
+
+def test_initial_value_is_a_dark_frame(pvs, pva):
+    # pvaDriver hands its first Acquire after a connect the value queued at
+    # connect time: never an all-zero image (found in the live trial)
+    bridge = run_bridge(spec())
+    try:
+        frames = Frames(pva, IMAGE)
+        assert wait_for(lambda: frames.count() >= 1, timeout=10)
+        assert frames.since(0)[0][1].mean() >= DARK - 5
+    finally:
+        bridge.stop()
+
+
+def test_fresh_frame_before_pvname(pvs, pva, ca):
+    # The value at connect time must be current: post a render, then write
+    # PvName (which makes pvaDriver connect)
+    (rays,) = ca.get_pvs("TCAM:Rays", timeout=5)
+    rays.wait_for_connection(timeout=30)
+    frames = Frames(pva, IMAGE)
+    bridge = run_bridge(spec())
+    try:
+        assert wait_for(lambda: pvs["PvNamePuts"].read().data[0] >= 1, timeout=10)
+        assert wait_for(lambda: frames.count() >= 1, timeout=5)
+        latest = frames.since(0)[-1][1]
+        assert centroid_col(latest) == pytest.approx(319.5 + 20, abs=1.0)
     finally:
         bridge.stop()
