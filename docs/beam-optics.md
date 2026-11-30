@@ -1,24 +1,40 @@
 # Beam optics in the sim
 
-The beam map IOC can trace the beam through a beamline's optics and serve where the beam is, how big it is, and how much of it the slits and mirrors pass. This implements Steps A and B of `docs/plans/beam-positioning-plan.md`. It has two tracing backends: a numpy linear model, and xrt ray tracing used as a library. The background and measurements are in `docs/xrt-optics-feasibility.md`.
+The optics IOC (`nbs-optics-ioc`, `nbs_sim.optics`) traces the beam through a beamline's optics and serves where the beam is, how big it is, and how much of it the slits and mirrors pass. It runs as its own process, apart from the beam map IOC, which never imports it. This implements Steps A and B of `docs/plans/beam-positioning-plan.md`. It has two tracing backends: a numpy linear model, and xrt ray tracing used as a library. The background and measurements are in `docs/xrt-optics-feasibility.md`.
 
 ## Turning it on
 
-Put a `beam_optics.sim.toml` beside `beam_map.toml`. In sim mode (`--sim` or `NBS_SIM_MODE=1`), `nbs-map-ioc` loads it, as it does `beam_map.sim.toml`. You can also name a layout with `--optics FILE`, or turn optics off with `--no-optics`. Without a layout, the IOC behaves exactly as before.
+Put a `beam_optics.sim.toml` beside `beam_map.toml` and run the optics IOC. The map path is used to check the layout's nodes, and `--layout FILE` names another layout:
 
 ```bash
-nbs-map-ioc --sim --map examples/claude-optics/beam_map.toml
+nbs-optics-ioc --map examples/claude-optics/beam_map.toml
 python -m nbs_sim.optics.engine --map examples/claude-optics/beam_map.toml \
     --layout examples/claude-optics/beam_optics.sim.toml [--backend xrt]
 ```
 
-For the xrt backend, install the extra (`pip install nbs-sim[xrt]`) and set `[optics] backend = "xrt"`. xrt then runs in a worker process that the IOC spawns. Its own EPICS server (`DynamicBeamline`) is not used.
+The beam map IOC picks up the geometric clipping only through its sim overlay, which reads the optics IOC's per-node `Transmission` like any other input. A node's `transmission` may be a list of inputs, which multiply:
+
+```toml
+# beam_map.sim.toml
+[nodes.m3]
+transmission = { pv = "NBS_OPTICS:m3:Transmission" }
+
+[nodes.mono]
+transmission = [
+    { pv = "NBS_SIM:eslit:transmission" },
+    { pv = "NBS_OPTICS:mono:Transmission" },
+]
+```
+
+Without the optics IOC these PVs are disconnected, which sim mode ignores. Outside sim mode the map IOC reads no overlay at all, so real operations neither run nor see any optics.
+
+For the xrt backend, install the extra (`pip install nbs-sim[xrt]`) and set `[optics] backend = "xrt"`. xrt then runs in a worker process that the optics IOC spawns. Its own EPICS server (`DynamicBeamline`) is not used.
 
 ## Layout file
 
 `examples/claude-optics/beam_optics.sim.toml` is a complete example. The schema is in the docstring of `src/nbs_sim/optics/layout.py`.
 
-- `[optics]`: `version = 1`, `backend` (`linear` or `xrt`), `n_particles` (4000), `seed` (1), `update_period_s` (0.1), `profile_bins` (`[nx, ny]`, 64 x 64) and `worker`.
+- `[optics]`: `version = 1`, `backend` (`linear` or `xrt`), `n_particles` (4000), `seed` (1), `update_period_s` (0.1), `profile_bins` (`[nx, ny]`, 64 x 64), `worker` and `prefix` (`NBS_OPTICS:`).
   - `worker` is `auto` (a process for xrt, inline for linear), `inline` or `process`.
 - `[source]`: `node`, `s`, `undulator_length_m`, `energy` (an input in eV), `sigma_e = { x_mm, xp_mrad, y_mm, yp_mrad }` and `bandwidth_rel`.
   - The photon size `sqrt(2 lambda L) / 4 pi` and divergence `sqrt(lambda / 2 L)` combine in quadrature with the electron beam, so the beam's size changes with energy.
@@ -52,7 +68,7 @@ These are the linear backend's maps. Every sign and magnitude in the table is te
 
 ## PVs
 
-These are added to the map IOC under its prefix, and are all read-only.
+The optics IOC serves these under its prefix (`NBS_OPTICS:` by default). All are read-only.
 
 | PV | Meaning |
 | --- | --- |
@@ -60,20 +76,21 @@ These are added to the map IOC under its prefix, and are all read-only.
 | `N:AngX`, `N:AngY` | centroid angle, mrad |
 | `N:SigX`, `N:SigY` | RMS size, mm |
 | `N:DivX`, `N:DivY` | RMS divergence, mrad |
-| `N:Transmission` | now includes node N's geometric clipping. Flux downstream includes it too |
+| `N:Transmission` | node N's geometric clipping, 0 to 1. The map's overlay multiplies it into the map's own `Transmission` and `Flux` |
 | `<screen>:Profile` | ny * nx float waveform, row-major, row 0 at ymin. It sums to the fraction of the source weight on the screen, and is zeros while the screen is out |
 | `<screen>:ProfileShape`, `:ProfileExtent`, `:Inserted` | `[ny, nx]`, `[xmin, xmax, ymin, ymax]` (mm), Off/On |
+| `Backend`, `ComputeTime` | `linear` or `xrt`; the last computation's time in ms |
 
-Moments and Transmission exist only for nodes with layout elements. As with `SIMCTL:`, they are diagnostics for scoring and debugging, kept out of the agent's view (devices.toml and the KB). A camera would show `Profile` times the screen node's `Flux`.
+Moments and Transmission exist only for nodes with layout elements. As with `SIMCTL:`, they are diagnostics for scoring and debugging, kept out of the agent's view (devices.toml and the KB). A camera would show `Profile` times the screen node's map `Flux`.
 
 ## How it runs
 
-- The IOC watches the layout's input PVs together with the map's. An optics input only marks the beam dirty.
+- The optics IOC watches the layout's input PVs. An input change only marks the beam dirty.
 - A loop recomputes the beam at most every `update_period_s` and writes only the PVs that changed. A profile is rewritten only when its bytes change.
-- The linear backend runs inline, in under 3 ms for the example. The xrt backend runs in a spawned worker process, so tracing never blocks CA. The IOC sends a snapshot of input values and awaits the result. A dead or hung worker (no answer in 10 s) is restarted on the next update, and the error is logged.
+- The linear backend runs inline, in under 3 ms for the example. The xrt backend runs in a spawned worker process, so tracing never blocks CA. The optics IOC sends a snapshot of input values and awaits the result. A dead or hung worker (no answer in 10 s) is restarted on the next update, and the error is logged.
 - The xrt backend caches each element's outgoing rays and re-traces from the first element whose resolved inputs changed. It re-traces from the source when the energy changes.
 
-**Measured on grettir** (claude example, 4000 particles, the IOC plus its worker, M1 pitch written at 10 Hz for 30 s, as during a continuous scan):
+**Measured on grettir** (claude example, 4000 particles, the IOC plus its worker, measured before the split when the engine still ran inside the map IOC, M1 pitch written at 10 Hz for 30 s, as during a continuous scan):
 
 | Backend | Idle | Scanning at 10 Hz |
 | --- | --- | --- |
@@ -82,7 +99,7 @@ Moments and Transmission exist only for nodes with layout elements. As with `SIM
 
 ## Live trial (claude-pods, 2026-11-27)
 
-The map IOC ran with claude-pods' `startup/beam_optics.sim.toml` (xrt backend; xrt installed by `map-ioc-start.sh`), with sim and map-ioc in `--dev`. M1 and M3 moved through their FMB `MOVE_CMD`, as staff would:
+This first trial ran before the split, with the optics still inside the map IOC (xrt installed by `map-ioc-start.sh`), and with sim and map-ioc in `--dev`. M1 and M3 moved through their FMB `MOVE_CMD`, as staff would:
 
 | Step | Spot at fs1 | M3 transmission | Sample spot (x / σx / σy) | Sample flux ÷ source |
 | --- | --- | --- | --- | --- |
@@ -102,7 +119,7 @@ Deviations from the plan, and choices it left open:
 
 1. **Two backends.** The linear backend is the default and the dependency-free fallback. Its maps are tested against xrt, which takes the place of the plan's exact 2D reflection helper as the reference.
 2. **xrt is a library, not an IOC.** nbs-sim builds the xrt `BeamLine` from the layout and serves the plan's PVs with caproto. xrt's `DynamicBeamline` exposes xrt's own element parameters, not beam moments or motor PVs, and it would bring EPICS base (pythonSoftIOC) into the sim.
-3. **The engine stays inside the map IOC; xrt tracing runs in a worker process** that the IOC owns. The plan's Phase 1b split into a separate process is not needed for CPU (see the measurements).
+3. **A separate optics IOC** (Jamie, 2026-11-30). The map IOC also runs in real operations, so it carries no optics code. The optics IOC lives in nbs-sim, as `nbs_sim.optics`, with its own console script and pod. Optics imports only the map file parser; the map IOC never imports optics. Clipping reaches the map's flux through the sim overlay (transmission lists). xrt tracing runs in a worker process that the optics IOC owns.
 4. **The optics trace geometry only.** Shutters, screens and branch selection block the beam through the map's own status and Flux, not in the optics. Moments therefore show where the beam would be even while a shutter is shut, and Flux says whether there is any. A screen's `inserted` condition only gates its Profile and Inserted PVs; its node's `blocked_when` does the blocking.
 5. **One path.** Elements must follow one path of the map. Branched layouts (an element on each branch after M3) are not supported yet.
 6. **Moments only for nodes with elements.** The plan also proposed drifting the beam to nodes without elements; that's left out.
@@ -111,8 +128,8 @@ Deviations from the plan, and choices it left open:
    - Mirror length: the clipping window moves by side * d.
    - Roll: positive roll is right-handed about the downstream axis. xrt's own roll is the opposite, because its frame (x, beam, up) swaps two axes, so the xrt backend passes -ρ.
 8. **xrt geometry.** Each beam segment between mirrors has its own straight frame, and the traced rays are rotated after each mirror. xrt traces the source (a `GeometricSource` with the linear model's sizes, shone once per energy with the layout seed, so results are deterministic) and the mirrors (`OE` or `ToroidMirror`, with no material, so reflectivity is 1). Slits, apertures, screens and markers are exact plane crossings computed in nbs-sim.
-9. **Mirror additions to the schema:** `side` and `width_mm`. Inputs gained `default`. `[optics]` gained `backend` and `worker`.
-10. **Double-counting warning.** It fires only when an overlay transmission and a `slit` element share a node. The claude example's fixed mono aperture and the overlay's exit-slit transmission model different things, so both stay.
+9. **Mirror additions to the schema:** `side` and `width_mm`. Inputs gained `default`. `[optics]` gained `backend`, `worker` and `prefix`.
+10. **Double counting is the overlay's job.** A node's overlay `transmission` list says exactly what multiplies. The claude example multiplies the mono aperture's clipping with the exit slit's ramp, which model different things.
 
 ## Example placeholders
 

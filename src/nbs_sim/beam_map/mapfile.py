@@ -40,6 +40,13 @@ can never change what the map's status PVs say::
 
 An input is a table with either ``pv`` (and an optional ``scale`` it is
 multiplied by) or a fixed ``value``. A bare number is short for ``value``.
+A node's ``transmission`` can also be a list of inputs, which multiply, for
+example an exit slit's ramp and the optics IOC's geometric clipping::
+
+    transmission = [
+        { pv = "NBS_SIM:eslit:transmission" },
+        { pv = "NBS_OPTICS:mono:Transmission" },
+    ]
 """
 
 import operator
@@ -155,7 +162,8 @@ class Input:
 @dataclass
 class Physics:
     """Physics inputs from a sim overlay: the source flux and, per node, its
-    transmission, the energy and the bandwidth it sets."""
+    transmission (a tuple of inputs that multiply), the energy and the
+    bandwidth it sets."""
 
     flux: Input = None
     transmission: dict = field(default_factory=dict)
@@ -164,7 +172,9 @@ class Physics:
 
     def inputs(self):
         out = [self.flux] if self.flux else []
-        for table in (self.transmission, self.energy, self.bandwidth):
+        for inputs in self.transmission.values():
+            out += inputs
+        for table in (self.energy, self.bandwidth):
             out += table.values()
         return out
 
@@ -286,7 +296,15 @@ def parse_overlay(bmap, data):
             raise MapError(f"{where}: must be a table")
         _check_keys(spec, _OVERLAY_NODE_KEYS, where)
         for key, inp in spec.items():
-            getattr(physics, key)[name] = _input(inp, f"{where} {key}")
+            if key == "transmission":
+                specs = inp if isinstance(inp, list) else [inp]
+                if not specs:
+                    raise MapError(f"{where} transmission: empty list")
+                physics.transmission[name] = tuple(
+                    _input(i, f"{where} transmission") for i in specs
+                )
+            else:
+                getattr(physics, key)[name] = _input(inp, f"{where} {key}")
     bmap.physics = physics
     return bmap
 

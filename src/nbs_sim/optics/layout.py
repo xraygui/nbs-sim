@@ -14,6 +14,7 @@ its own: each element belongs to a map node, and the map keeps the tree.
     update_period_s = 0.1
     profile_bins = [64, 64]     # [nx, ny]
     worker = "auto"             # "auto", "inline" or "process"
+    prefix = "NBS_OPTICS:"      # PV prefix of nbs-optics-ioc
 
     [source]
     node = "front_end"
@@ -58,7 +59,7 @@ WORKERS = ("auto", "inline", "process")
 TYPES = ("mirror", "slit", "aperture", "screen", "marker")
 
 _OPTICS_KEYS = {"version", "backend", "n_particles", "seed", "update_period_s",
-                "profile_bins", "worker"}
+                "profile_bins", "worker", "prefix"}
 _SOURCE_KEYS = {"node", "s", "undulator_length_m", "energy", "sigma_e",
                 "bandwidth_rel"}
 _SIGMA_KEYS = {"x_mm", "xp_mrad", "y_mm", "yp_mrad"}
@@ -158,6 +159,7 @@ class Layout:
     update_period_s: float = 0.1
     profile_bins: tuple = (64, 64)
     worker: str = "auto"
+    prefix: str = "NBS_OPTICS:"
     path: str | None = None
     # node -> elements of that node, in beam order
     by_node: dict = field(default_factory=dict, compare=False)
@@ -354,6 +356,7 @@ def parse_layout(data, bmap=None, path=None):
                              "[optics] update_period_s"),
         profile_bins=bins,
         worker=worker,
+        prefix=str(opt.get("prefix", "NBS_OPTICS:")),
         path=path,
         by_node={k: tuple(v) for k, v in by_node.items()},
     )

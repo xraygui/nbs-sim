@@ -3,8 +3,22 @@
 [beam]
 flux = { pv = "NBS_SIM:Real-I" }   # sim ring current (mA); 0 after a dump
 
+# Geometric clipping from nbs-optics-ioc (beam_optics.sim.toml). Without the
+# optics IOC these PVs are disconnected, which sim mode ignores (1).
+[nodes.fe_slits]
+transmission = { pv = "NBS_OPTICS:fe_slits:Transmission" }
+
+[nodes.m1]
+transmission = { pv = "NBS_OPTICS:m1:Transmission" }
+
+[nodes.m3]
+transmission = { pv = "NBS_OPTICS:m3:Transmission" }
+
 [nodes.mono]
-# The exit slit isn't in the optics layout yet, so its linear ramp stays here.
-transmission = { pv = "NBS_SIM:eslit:transmission" }
+# The exit slit's linear ramp and the mono aperture's clipping multiply.
+transmission = [
+    { pv = "NBS_SIM:eslit:transmission" },
+    { pv = "NBS_OPTICS:mono:Transmission" },
+]
 energy = { pv = "XF:07ID1-OP{Mono:PGM1-Ax::ENERGY_MON" }
 bandwidth = { pv = "NBS_SIM:eslit:Resolution" }

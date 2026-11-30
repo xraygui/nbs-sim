@@ -38,6 +38,10 @@ class Procs:
     def start_inputs(self):
         self.all.append(spawn([str(HERE / "fake_claude_inputs.py")]))
 
+    def start_optics_ioc(self, *extra):
+        self.all.append(spawn(["-m", "nbs_sim.optics.ioc", "--map",
+                               str(EXAMPLE / "beam_map.toml"), *extra]))
+
     def start_map_ioc(self, *extra):
         self.all.append(spawn(["-m", "nbs_sim.beam_map.ioc", "--sim", "--map",
                                str(EXAMPLE / "beam_map.toml"), *extra]))

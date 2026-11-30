@@ -42,7 +42,7 @@ def overlay(example_path, data):
 def test_overlay_inputs(bmap):
     p = bmap.physics
     assert p.flux == Input(pv=RING, scale=2.0)
-    assert p.transmission == {"m1": Input(pv=M1T)}
+    assert p.transmission == {"m1": (Input(pv=M1T),)}
     assert p.energy == {"m1": Input(pv=MONO)}
     assert p.bandwidth == {"m1": Input(value=0.25), "branch2": Input(value=0.1)}
     assert {RING, M1T, MONO} <= bmap.input_pvs()
@@ -193,3 +193,23 @@ def test_ioc_updates_physics_pvs(bmap):
         assert pvdb["NBS_MAP:branch1:Flux"].value == 200
 
     asyncio.run(run())
+
+
+def test_transmission_list_multiplies():
+    from nbs_sim.beam_map.mapfile import parse_map, parse_overlay
+    from nbs_sim.beam_map.physics import compute_physics
+    from nbs_sim.beam_map.status import compute_status
+
+    bmap = parse_map({"map": {"name": "t"}, "nodes": {"a": {}, "b": {"upstream": "a"}}})
+    parse_overlay(bmap, {"nodes": {"a": {"transmission": [{"pv": "X"}, {"pv": "Y"}, 0.5]}}})
+    assert len(bmap.physics.transmission["a"]) == 3
+    values = {"X": 0.8, "Y": 0.5}
+    phys, _ = compute_physics(bmap, compute_status(bmap, values), values)
+    assert phys["a"].transmission == pytest.approx(0.2)
+    assert phys["b"].flux == pytest.approx(0.2)
+    # one input disconnected: ignored in sim mode, fails safe outside it
+    values = {"X": 0.8}
+    phys, _ = compute_physics(bmap, compute_status(bmap, values, True), values, True)
+    assert phys["a"].transmission == pytest.approx(0.4)
+    phys, _ = compute_physics(bmap, compute_status(bmap, values), values)
+    assert phys["a"].transmission == 0.0
