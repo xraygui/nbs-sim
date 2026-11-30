@@ -72,3 +72,20 @@ def test_write_reference_set(tmp_path):
 def test_cli(tmp_path):
     main([str(tmp_path / "refs")])
     assert (tmp_path / "refs" / "references.csv").exists()
+
+
+@pytest.mark.parametrize("material,lo,hi,target", [
+    ("C", 280, 290, 284.3), ("TiN", 395, 405, 399.4), ("CrFeCoNi", 525, 535, 530.3)])
+@pytest.mark.parametrize("fwhm", [0.5, 1.0, 1.5])
+def test_calibration_edges_hold_under_mono_broadening(material, lo, hi, target, fwhm):
+    # The live mono resolution at 400 eV is ~1.4 eV FWHM: a white line too
+    # close to the edge dragged TiN's max slope to 399.65 (live trial)
+    from scipy.interpolate import UnivariateSpline
+
+    from nbs_sim.samples import gaussian_average
+
+    grid = np.arange(150, 1000, 0.05)
+    spl = UnivariateSpline(grid, spectrum(material, grid), s=0, ext=3)
+    e = np.arange(lo, hi, 0.02)
+    y = np.array([gaussian_average(spl, x, fwhm) for x in e])
+    assert abs(e[np.argmax(np.gradient(y, e))] - target) < 0.1

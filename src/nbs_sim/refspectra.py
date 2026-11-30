@@ -64,11 +64,13 @@ _C_CONTAMINATION = Edge(284.3, 0.05, 0.05)
 _O_OXIDE = Edge(530.3, 1.0, 0.8, 0.5, 2.0, 1.5)
 
 MATERIALS = {
-    "C": [Edge(284.3, 1.0, 1.0)],
+    # Calibration edges keep their white line 3 eV above the step, so the
+    # max slope stays put under the mono's ~1.5 eV broadening
+    "C": [Edge(284.3, 1.0, 1.0, 0.4, 3.0, 0.75)],
     "HOPG": [Edge(284.3, 1.0, 3.0, 0.4, 1.1, 0.15),   # sharp pi* at 285.4
              Edge(291.6, 0.0, 2.0, 0.4, 0.0, 0.15)],  # sigma* exciton
     "CaF2": _l23(346.2, 3.5) + [Edge(690.0, 1.0, 0.5)],
-    "TiN": [_C_CONTAMINATION, Edge(399.4, 1.0, 0.8)] + _l23(455.8, 6.0),
+    "TiN": [_C_CONTAMINATION, Edge(399.4, 1.0, 0.8, 0.4, 3.0, 0.75)] + _l23(455.8, 6.0),
     "V": [_C_CONTAMINATION] + _l23(512.1, 7.5),
     "Mn": [_C_CONTAMINATION] + _l23(638.7, 11.0),
     # Heavily oxidized (Jamie): a generic O K edge on top of the metal L edges
