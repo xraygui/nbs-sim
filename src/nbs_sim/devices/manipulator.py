@@ -63,7 +63,45 @@ def bar_misalignment(misalignment, attachment_z=464):
     return forward, inverse
 
 
-class ManipulatorBase(PVGroup):
+class RayBundleMixin:
+    """Subscribes to the optics IOC's ray bundle PV ``self.beam_rays`` and
+    keeps the latest bundle in ``self._rays`` (a ``beam_on_sample.Rays``,
+    with ``seq`` counting updates), or None while disconnected."""
+
+    beam_rays = None
+    _rays = None
+    _rays_task = None
+
+    def _start_rays(self):
+        """Subscribe to ``beam_rays`` once, from the running event loop."""
+        if self.beam_rays and self._rays_task is None:
+            self._rays_task = asyncio.get_running_loop().create_task(self._watch_rays())
+
+    async def _watch_rays(self):
+        from ..beam_on_sample import Rays
+        from ..sdk import _context
+
+        seq = 0
+        ctx = _context()
+        try:
+            async for event, context, data in ctx.monitor(
+                self.beam_rays, data_type=ChannelType.DOUBLE
+            ):
+                if event == "connection":
+                    if data != "connected":
+                        self._rays = None  # back to the 1 mm beam
+                        log.warning("%s disconnected", self.beam_rays)
+                    else:
+                        log.info("%s connected", self.beam_rays)
+                    continue
+                seq += 1
+                self._rays = Rays.from_flat(data.data, seq=seq)
+        except Exception:
+            log.exception("Watching %s failed", self.beam_rays)
+            self._rays = None
+
+
+class ManipulatorBase(RayBundleMixin, PVGroup):
     """
     A fake 4-axis manipulator
     """
@@ -232,35 +270,6 @@ class ManipulatorBase(PVGroup):
         )
         self._target = None
 
-    # ---- the optics ray bundle --------------------------------------------
-    def _start_rays(self):
-        """Subscribe to ``beam_rays`` once, from the running event loop."""
-        if self.beam_rays and self._rays_task is None:
-            self._rays_task = asyncio.get_running_loop().create_task(self._watch_rays())
-
-    async def _watch_rays(self):
-        from ..beam_on_sample import Rays
-        from ..sdk import _context
-
-        seq = 0
-        ctx = _context()
-        try:
-            async for event, context, data in ctx.monitor(
-                self.beam_rays, data_type=ChannelType.DOUBLE
-            ):
-                if event == "connection":
-                    if data != "connected":
-                        self._rays = None  # back to the 1 mm beam
-                        log.warning("%s disconnected", self.beam_rays)
-                    else:
-                        log.info("%s connected", self.beam_rays)
-                    continue
-                seq += 1
-                self._rays = Rays.from_flat(data.data, seq=seq)
-        except Exception:
-            log.exception("Watching %s failed", self.beam_rays)
-            self._rays = None
-
     def beam_target(self):
         """The bar (and samples) as surfaces for rays, built once."""
         if self._target is None:
@@ -336,3 +345,132 @@ class MultiMesh(PVGroup):
 
     def __init__(self, prefix, parent=None, **kwargs):
         super().__init__(prefix, parent=parent)
+
+
+MAX_PHOSPHOR_RAYS = 50000
+
+
+class RayMultiMesh(RayBundleMixin, MultiMesh):
+    """
+    The multimesh reference ladder, ray traced (``nbs_sim.ladder``).
+
+    ``reference_file`` is the ladder table (``nbs-sim-refspectra``) and
+    ``beam_rays`` the optics ray bundle at the ladder (e.g.
+    ``NBS_OPTICS:multimesh:Rays``). Serves the fraction of the beam that
+    passes (``transmission``, for the beam map overlay), what it hits
+    (``Sim:Overlap``, ``Sim:SampleID``, ``Sim:Fractions`` by position name)
+    and the rays on the phosphor (``Phosphor:Rays``, ``Phosphor:RaysCount``,
+    for the camera bridge), every 0.2 s. The sim beamline's ``ref``
+    detector reads the mixture of reference spectra through
+    ``Beamline.reference_yield``. Before a bundle arrives a pencil beam
+    stands in.
+    """
+
+    transmission = pvproperty(
+        value=1.0, dtype=float, read_only=True,
+        doc="Fraction of the beam that passes the ladder",
+    )
+    overlap = pvproperty(
+        value=0.0, dtype=float, read_only=True, name="Sim:Overlap",
+        doc="Fraction of the beam on a ladder position",
+    )
+    sample_id = pvproperty(
+        value="", dtype=ChannelType.STRING, read_only=True, name="Sim:SampleID",
+        doc="Name of the position with the largest share of the beam, or empty",
+    )
+    fractions = pvproperty(
+        value="{}", dtype=ChannelType.CHAR, max_length=2048, read_only=True,
+        name="Sim:Fractions",
+        doc="JSON: fraction of the beam on each position, by name",
+    )
+    phosphor_rays = pvproperty(
+        value=[0.0] * 5, dtype=float, max_length=5 * MAX_PHOSPHOR_RAYS,
+        read_only=True, name="Phosphor:Rays",
+        doc="Rays on the phosphor: flat 5-tuples (x mm, x' mrad, y mm, y' mrad, w), "
+            "x across and y along the ladder from the phosphor's centre",
+    )
+    phosphor_count = pvproperty(
+        value=0, dtype=int, read_only=True, name="Phosphor:RaysCount",
+        doc="Number of rays in Phosphor:Rays",
+    )
+
+    def __init__(self, prefix, parent=None, reference_file=None, beam_rays=None,
+                 **kwargs):
+        super().__init__(prefix, parent=parent, **kwargs)
+        self.reference_file = reference_file
+        self.beam_rays = beam_rays
+        self.ladder = None
+        self._rays = None
+        self._rays_task = None
+        self._hits_cache = (None, None)
+        self._written_key = None
+        self._truncated = False
+
+    def load_reference(self, basedir=""):
+        """Load ``reference_file`` (relative paths are taken from ``basedir``)."""
+        if not self.reference_file:
+            return
+        from ..ladder import Ladder
+
+        path = self.reference_file
+        if not isabs(path):
+            path = join(basedir, path)
+        print(f"Loading multimesh references {path}")
+        self.ladder = Ladder.from_csv(path)
+        self._hits_cache = (None, None)
+
+    def ladder_hits(self):
+        """``ladder.LadderHits`` for the current motor position and bundle,
+        cached; None without a ladder."""
+        if self.ladder is None:
+            return None
+        from ..beam_on_sample import Rays
+
+        rays = self._rays
+        if rays is None:
+            rays = Rays(*(np.zeros(1) for _ in range(4)), np.ones(1), seq=-1)
+        key = (self.x.true_position(), rays.seq)
+        if self._hits_cache[0] != key:
+            self._hits_cache = (key, self.ladder.hits(rays, key[0]))
+        return self._hits_cache[1]
+
+    async def update_beam_pvs(self):
+        hits = self.ladder_hits()
+        if hits is None:
+            return
+        await self.transmission.write(value=float(hits.transmission))
+        await self.overlap.write(value=float(sum(hits.fractions.values())))
+        names = {self.ladder.position_name(k): round(v, 4)
+                 for k, v in sorted(hits.fractions.items())}
+        text = json.dumps(names)
+        if text != self.fractions.value:
+            await self.fractions.write(text)
+        dom = hits.dominant()
+        name = self.ladder.position_name(dom) if dom is not None else ""
+        if name != self.sample_id.value:
+            await self.sample_id.write(name)
+        key = self._hits_cache[0]
+        if key != self._written_key:
+            self._written_key = key
+            await self._write_phosphor(hits.phosphor)
+
+    async def _write_phosphor(self, rays):
+        if rays is None or len(rays.w) == 0:
+            await self.phosphor_count.write(0)
+            await self.phosphor_rays.write([0.0] * 5)
+            return
+        n = len(rays.w)
+        if n > MAX_PHOSPHOR_RAYS:
+            if not self._truncated:
+                log.warning("Phosphor:Rays: %d rays, publishing the first %d",
+                            n, MAX_PHOSPHOR_RAYS)
+                self._truncated = True
+            n = MAX_PHOSPHOR_RAYS
+        flat = np.column_stack([rays.x, rays.xp, rays.y, rays.yp, rays.w])[:n].ravel()
+        await self.phosphor_count.write(n)
+        await self.phosphor_rays.write(flat.tolist())
+
+    @transmission.scan(period=0.2)
+    async def transmission(self, instance, async_lib):
+        self._start_rays()
+        await self.update_beam_pvs()

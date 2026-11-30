@@ -193,6 +193,27 @@ class Beamline(BeamlineModel, PVGroup):
             return self.primary_manipulator
         return getattr(self, "primary_sampleholder", None)
 
+    def reference_holder(self):
+        """The ray-traced reference ladder (role ``reference_sampleholder``,
+        e.g. ``devices.manipulator.RayMultiMesh``), or None."""
+        holder = getattr(self, "reference_sampleholder", None)
+        if holder is None or not hasattr(holder, "ladder_hits"):
+            return None
+        return holder
+
+    def reference_yield(self, energy, fwhm=None):
+        """Yield of the reference ladder positions in the beam, or None
+        without a ray-traced ladder (``ref`` then reads ``all_ref``)."""
+        holder = self.reference_holder()
+        if holder is None:
+            return None
+        hits = holder.ladder_hits()
+        if hits is None:
+            return None
+        if fwhm is None:
+            fwhm = self.energy_resolution(energy)
+        return holder.ladder.yield_(hits.fractions, energy, fwhm)
+
     def sample_yield(self, energy, fwhm=None, beam_on=True):
         """Yield of the sample in the beam, or None if no sample map applies.
         ``fwhm`` is the energy resolution, by default the slits'. Includes
@@ -309,6 +330,9 @@ class Beamline(BeamlineModel, PVGroup):
         manip = self.sample_manipulator()
         if manip is not None and hasattr(manip, "load_sample_map"):
             manip.load_sample_map(self.config_dir)
+        holder = getattr(self, "reference_sampleholder", None)
+        if holder is not None and hasattr(holder, "load_reference"):
+            holder.load_reference(self.config_dir)
 
     def configure_shutters(self):
         for key, device in self.shutters.items():

@@ -118,6 +118,9 @@ class DetectorKindMixin:
             # The reference sits in the same beam, so it gets the same mono broadening
             energy = beam.energy()
             fwhm = beam.bandwidth(energy)
+            ladder = self.parent.reference_yield(energy, fwhm)
+            if ladder is not None:
+                return flux * ladder
             return flux * gaussian_average(self.parent.refspl, energy, fwhm)
         elif self.kind == "i1":
             return flux * self.parent.distance_func(transmission=True)
