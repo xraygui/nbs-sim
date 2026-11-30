@@ -1,0 +1,290 @@
+"""
+``nbs-sim-camera``: serve simulated screen-camera frames to areaDetector.
+
+Each camera is a stock synApps ``pvaDriverApp`` IOC (one container per
+camera) whose pvaDriver subscribes to an NTNDArray PV served here with p4p.
+Its plugins (Stats, ROI, Image, HDF5...) then work on the real frame, so
+bluesky sees a plain areaDetector.
+
+pvaDriver stops its monitor when ``Acquire`` drops to 0, and a restarted
+monitor does not redeliver the current value. So frames are posted on the
+trigger: when ``cam1:Acquire_RBV`` rises to 1, wait ``AcquireTime``, render
+the screen's rays (``render.render``) and post. In Multiple mode post
+``NumImages`` frames, in Continuous mode keep posting every
+``max(AcquireTime, AcquirePeriod)`` while ``Acquire_RBV`` stays 1.
+
+A frame is dark (dark level and noise only) while the screen is not
+visible (``visible_when``; unknown counts as not visible) or the beam map
+says the path to the screen is blocked (``path_clear_pv``; unknown counts
+as clear). ``current_pv`` scales by ring current over ``ref_current_ma``.
+
+On start the bridge writes each camera's ``cam1:PvName`` (retrying until the
+IOC is up), which makes pvaDriver reconnect at once instead of after its
+search backoff.
+
+Config: a TOML file of ``[[camera]]`` tables whose keys are
+``render.CameraSpec`` fields.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import threading
+import time
+
+import numpy as np
+
+from ..beam_on_sample import Rays
+from .render import CameraSpec, render
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover
+    import tomli as tomllib
+
+log = logging.getLogger(__name__)
+
+SINGLE, MULTIPLE, CONTINUOUS = 0, 1, 2
+
+
+def load_cameras(path):
+    """``CameraSpec`` per ``[[camera]]`` table of a TOML file."""
+    with open(path, "rb") as f:
+        data = tomllib.load(f)
+    specs = []
+    for table in data.get("camera", []):
+        table = dict(table)
+        if "centre_mm" in table:
+            table["centre_mm"] = tuple(float(v) for v in table["centre_mm"])
+        specs.append(CameraSpec(**table))
+    return specs
+
+
+class _Monitors:
+    """Latest values of CA PVs, by name (None until connected and updated)."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.values = {}
+        self.subs = []
+        self.callbacks = {}
+        self._cbs = []
+        self.lock = threading.Lock()
+
+    def watch(self, name, callback=None):
+        if name in self.values:
+            if callback is not None:
+                self.callbacks.setdefault(name, []).append(callback)
+            return
+        self.values[name] = None
+        if callback is not None:
+            self.callbacks.setdefault(name, []).append(callback)
+        (pv,) = self.ctx.get_pvs(name, timeout=2.0)
+        sub = pv.subscribe()
+
+        def cb(sub, response, name=name):
+            data = response.data
+            with self.lock:
+                self.values[name] = data
+            for fn in self.callbacks.get(name, []):
+                try:
+                    fn(data)
+                except Exception:
+                    log.exception("callback for %s failed", name)
+
+        # caproto holds subscription callbacks weakly: keep them alive here
+        self._cbs.append(cb)
+        sub.add_callback(cb)
+        self.subs.append(sub)
+
+    def get(self, name):
+        with self.lock:
+            return self.values.get(name)
+
+    def scalar(self, name, default=None):
+        v = self.get(name)
+        if v is None or len(v) == 0:
+            return default
+        return v[0]
+
+    def clear(self):
+        for sub in self.subs:
+            try:
+                sub.clear()
+            except Exception:
+                pass
+        self.subs = []
+
+
+class _Camera:
+    def __init__(self, spec, mon, pv, stop):
+        self.spec = spec
+        self.mon = mon
+        self.pv = pv
+        self.stop = stop
+        self.busy = threading.Lock()
+        self.prev_acquire = 0
+        self.rng = np.random.default_rng()
+        p = spec.cam_prefix
+        self.acquire_pv = p + "Acquire_RBV"
+        for name in ("AcquireTime_RBV", "AcquirePeriod_RBV", "ImageMode_RBV",
+                     "NumImages_RBV"):
+            mon.watch(p + name)
+        mon.watch(spec.rays_pv)
+        for name in (spec.path_clear_pv, spec.current_pv,
+                     (spec.visible_when or {}).get("pv")):
+            if name:
+                mon.watch(name)
+        mon.watch(self.acquire_pv, self._acquire_changed)
+
+    # ---- state ------------------------------------------------------------
+    def _cam(self, name, default):
+        v = self.mon.scalar(self.spec.cam_prefix + name, default)
+        return default if v is None else v
+
+    def acquiring(self):
+        return bool(self.mon.scalar(self.acquire_pv, 0))
+
+    def scale(self):
+        s = self.spec
+        if s.visible_when:
+            v = self.mon.scalar(s.visible_when["pv"])
+            if v is None or v != s.visible_when.get("eq", 1):
+                return 0.0
+        if s.path_clear_pv:
+            v = self.mon.scalar(s.path_clear_pv)
+            if v is not None and not v:
+                return 0.0
+        if s.current_pv:
+            v = self.mon.scalar(s.current_pv)
+            if v is not None:
+                return max(float(v), 0.0) / s.ref_current_ma
+        return 1.0
+
+    def rays(self):
+        data = self.mon.get(self.spec.rays_pv)
+        if data is None or len(data) < 5:
+            return None
+        return Rays.from_flat(data)
+
+    # ---- frames -------------------------------------------------------------
+    def frame(self, exposure):
+        return render(self.rays(), self.spec, exposure, self.scale(), self.rng)
+
+    def _acquire_changed(self, data):
+        value = int(data[0]) if len(data) else 0
+        rising = value == 1 and self.prev_acquire != 1
+        self.prev_acquire = value
+        if rising and not self.stop.is_set() and self.busy.acquire(blocking=False):
+            threading.Thread(target=self._acquire, daemon=True,
+                             name=f"camera-{self.spec.name}").start()
+
+    def _acquire(self):
+        try:
+            mode = int(self._cam("ImageMode_RBV", SINGLE))
+            n = 1 if mode == SINGLE else int(self._cam("NumImages_RBV", 1))
+            posted = 0
+            while not self.stop.is_set():
+                exposure = float(self._cam("AcquireTime_RBV", 0.0))
+                wait = exposure if posted == 0 else max(
+                    exposure, float(self._cam("AcquirePeriod_RBV", 0.0)))
+                if self.stop.wait(wait):
+                    return
+                if posted > 0 and not self.acquiring():
+                    return
+                self.pv.post(self.frame(exposure))
+                posted += 1
+                if mode != CONTINUOUS and posted >= n:
+                    return
+                if not self.acquiring():
+                    return
+        except Exception:
+            log.exception("camera %s: acquisition failed", self.spec.name)
+        finally:
+            self.busy.release()
+
+
+class CameraBridge:
+    """Serve ``specs`` (``CameraSpec`` list) over PVA; ``pva_conf`` is the
+    p4p server configuration (None: from the environment)."""
+
+    def __init__(self, specs, pva_conf=None):
+        self.specs = list(specs)
+        self.pva_conf = pva_conf
+        self.stop_event = threading.Event()
+        self.server = None
+        self.ctx = None
+        self.mon = None
+        self.cameras = []
+
+    def start(self):
+        from caproto.threading.client import Context
+        from p4p.nt import NTNDArray
+        from p4p.server import Server
+        from p4p.server.thread import SharedPV
+
+        self.ctx = Context()
+        self.mon = _Monitors(self.ctx)
+        providers = {}
+        for spec in self.specs:
+            pv = SharedPV(nt=NTNDArray(), initial=np.zeros((spec.ny, spec.nx), np.uint16))
+            providers[spec.image_pv] = pv
+            self.cameras.append(_Camera(spec, self.mon, pv, self.stop_event))
+        if self.pva_conf is None:
+            self.server = Server(providers=[providers])
+        else:
+            self.server = Server(providers=[providers], conf=self.pva_conf, useenv=False)
+        for spec in self.specs:
+            threading.Thread(target=self._announce, args=(spec,), daemon=True,
+                             name=f"announce-{spec.name}").start()
+        log.info("Serving %s", ", ".join(s.image_pv for s in self.specs))
+
+    def _announce(self, spec):
+        """Write cam1:PvName so pvaDriver reconnects now; retry until the IOC is up."""
+        payload = list(spec.image_pv.encode()) + [0]
+        while not self.stop_event.is_set():
+            try:
+                (pv,) = self.ctx.get_pvs(spec.cam_prefix + "PvName", timeout=2.0)
+                pv.wait_for_connection(timeout=5.0)
+                pv.write(payload, wait=True, timeout=5.0)
+                log.info("%s: %sPvName = %s", spec.name, spec.cam_prefix, spec.image_pv)
+                return
+            except Exception:
+                if self.stop_event.wait(2.0):
+                    return
+
+    def stop(self):
+        self.stop_event.set()
+        if self.mon is not None:
+            self.mon.clear()
+        if self.server is not None:
+            self.server.stop()
+            self.server = None
+        if self.ctx is not None:
+            try:
+                self.ctx.disconnect()
+            except Exception:
+                pass
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Serve simulated screen-camera frames to areaDetector pvaDriver IOCs")
+    parser.add_argument("--config", required=True, help="TOML file of [[camera]] tables")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO)
+    bridge = CameraBridge(load_cameras(args.config))
+    bridge.start()
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        bridge.stop()
+
+
+if __name__ == "__main__":
+    main()

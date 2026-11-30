@@ -1,0 +1,37 @@
+"""Serve the pvaDriver cam1: PVs the camera bridge reads, plus rays and
+screen/path PVs, as TCAM:, for test_camera_bridge. PvNamePuts counts writes
+to cam1:PvName."""
+
+import numpy as np
+from caproto import ChannelType
+from caproto.server import PVGroup, pvproperty, run
+
+from nbs_sim.beam_on_sample import Rays
+
+
+def flat_rays():
+    g = Rays.gaussian(n=4000, sig_x=0.05, sig_y=0.05, cen_x=0.2, seed=4)
+    return np.column_stack([g.x, g.xp, g.y, g.yp, g.w]).ravel().tolist()
+
+
+class FakeCam(PVGroup):
+    acquire_rbv = pvproperty(value=0, dtype=int, name="cam1:Acquire_RBV")
+    acquire_time = pvproperty(value=0.2, dtype=float, name="cam1:AcquireTime_RBV")
+    acquire_period = pvproperty(value=0.0, dtype=float, name="cam1:AcquirePeriod_RBV")
+    image_mode = pvproperty(value=0, dtype=int, name="cam1:ImageMode_RBV")
+    num_images = pvproperty(value=1, dtype=int, name="cam1:NumImages_RBV")
+    pv_name = pvproperty(value="", dtype=ChannelType.CHAR, max_length=256,
+                         name="cam1:PvName")
+    pv_name_puts = pvproperty(value=0, dtype=int, name="PvNamePuts")
+    rays = pvproperty(value=flat_rays(), dtype=float, max_length=5 * 4000, name="Rays")
+    in_sts = pvproperty(value=1, dtype=int, name="In-Sts")
+    path_clear = pvproperty(value=1, dtype=int, name="PathClear")
+
+    @pv_name.putter
+    async def pv_name(self, instance, value):
+        await self.pv_name_puts.write(self.pv_name_puts.value + 1)
+        return value
+
+
+if __name__ == "__main__":
+    run(FakeCam("TCAM:").pvdb)

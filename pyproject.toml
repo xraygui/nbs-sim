@@ -37,6 +37,10 @@ dependencies = [
 xrt = [
     "xrt>=2.0",
 ]
+# Simulated screen cameras (nbs-sim-camera serves frames over PV Access).
+camera = [
+    "p4p",
+]
 dev = [
     "pytest",
     "pytest-asyncio",
@@ -52,6 +56,7 @@ nbs-optics-ioc = "nbs_sim.optics.ioc:main"
 nbs-sim-ctl = "nbs_sim.simctl.cli:main"
 nbs-sim-scenario = "nbs_sim.simctl.scenario:main"
 nbs-sim-refspectra = "nbs_sim.refspectra:main"
+nbs-sim-camera = "nbs_sim.camera.bridge:main"
 
 [project.entry-points."nbs_sim.devices"]
 screen = "nbs_sim.devices.screens:Screen"
