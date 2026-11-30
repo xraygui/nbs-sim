@@ -200,8 +200,9 @@ The IOC tests use CA ports 28064/28065 on loopback.
 
 ## Not done yet
 
-These are plan Steps C to F:
-- the `Screen` sim device and the adsim Peaks camera bridge
+These are plan Steps C, E and F:
+- the `Screen` sim device and the adsim Peaks camera bridge (the ray bundle could drive a real image instead)
 - optics effects (`m1.thermal_drift`, orbit, backlash, burn)
 - grating dispersion
-- the claude-pods port of the example, and a live trial
+
+Also open: beam pipes and detector apertures (e.g. the i0 mesh frame) as `aperture` elements, and per-sample inhomogeneity (a yield map over the hit coordinates).
