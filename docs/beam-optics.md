@@ -132,6 +132,9 @@ Deviations from the plan, and choices it left open:
 8. **xrt geometry.** Each beam segment between mirrors has its own straight frame, and the traced rays are rotated after each mirror. xrt traces the source (a `GeometricSource` with the linear model's sizes, shone once per energy with the layout seed, so results are deterministic) and the mirrors (`OE` or `ToroidMirror`, with no material, so reflectivity is 1). Slits, apertures, screens and markers are exact plane crossings computed in nbs-sim.
 9. **Mirror additions to the schema:** `side` and `width_mm`. Inputs gained `default`. `[optics]` gained `backend`, `worker` and `prefix`.
 10. **Double counting is the overlay's job.** A node's overlay `transmission` list says exactly what multiplies. The claude example multiplies the mono aperture's clipping with the exit slit's ramp, which model different things.
+11. **Cameras are real areaDetector IOCs fed by the sim** (Jamie, 2026-11-30; design `docs/plans/2026-11-30-cameras-multimesh-design.md`). A stock `prjemian/synapps` container runs `pvaDriverApp` per camera; `nbs-sim-camera` renders frames from ray PVs and serves them over PV Access with p4p. Stats, the live image and HDF5 files all come from the same rendered frame. The Peaks bridge was rejected: Stats would come from a Gaussian, not the clipped spot.
+12. **The camera bridge posts on the trigger.** pvaDriver's monitor stops while `Acquire` is 0 and doesn't redeliver on restart, so the bridge posts a frame `AcquireTime` after `cam1:Acquire_RBV` rises. pvaDriver boots with an empty PV name (its `PvName` record is PINI), so the bridge writes `PvName` on start and whenever `PvConnection_RBV` stays Down, and posts a fresh frame when it comes Up (the first Acquire after a connect gets the current value at once).
+13. **The reference ladder is a second sim manipulator** (`RayMultiMesh`, role `reference_sampleholder`), traced with its own 1-D geometry (`nbs_sim.ladder`), not the bar's. `ref` reads the mixture of what the beam hits; `MultiMesh` (ucal) is unchanged. Spectra are synthetic (`nbs_sim.refspectra`), HOPG distinct from C, ready for measured data.
 
 ## Example placeholders
 
@@ -204,10 +207,18 @@ PYTHONPATH=src .venv-xrt/bin/python -m pytest tests/optics tests/beam_map -q -p 
 
 The IOC tests use CA ports 28064/28065 on loopback.
 
+## Screens, cameras and the multimesh ladder (Step C, part 1)
+
+- **Screens.** `nbs_sim.devices.screens.Screen`: `Cmd:In-Cmd` (1 in, 0 out), `Cmd:Out-Cmd`, `In-Sts`, `Pos-Sts` (2 while moving, `move_time` 2 s). The beam map blocks on `In-Sts`; the layout's screen element reads the same PV as `inserted` and publishes `rays = true` (the optics never block at a screen, so the camera bridge gates on `visible_when`).
+- **Cameras.** `nbs-sim-camera --config cameras.toml` (`nbs_sim.camera`): `[[camera]]` tables of `render.CameraSpec` (cam prefix, served image PV, rays PV, `visible_when`, `path_clear_pv`, `current_pv`, sensor and phosphor parameters). Frames: ray weights histogrammed onto the sensor (beam-up is image-up), blurred, times `counts_per_unit` x exposure x scale, plus dark, shot and read noise, 16 bit. Dark while the screen is out (unknown counts as out) or the map says the path is blocked. The pvaDriver IOC needs `EPICS_CA_MAX_ARRAY_BYTES` for its image waveform.
+- **Multimesh ladder.** `nbs-sim-refspectra OUTDIR` writes the ladder table (ucal's positions; mesh 0.8, blank 1, photodiode and phosphor 0) and synthetic spectra. `RayMultiMesh(reference_file=..., beam_rays=...)` traces a marker's rays onto it: `transmission` for the overlay, `Sim:Overlap/SampleID/Fractions`, and `Phosphor:Rays` (phosphor frame) for the camera. The sim beamline's `ref` reads `Beamline.reference_yield` (photodiode: flat flux); without a ray-traced ladder it keeps `all_ref`. The ladder moves along beam y: a ray at beam y lands at `motor + y`.
+- **Tests.** `tests/sim/test_refspectra.py`, `test_ladder.py`, `test_multimesh_rays.py`, `test_camera_render.py`; `tests/optics/test_screen_ioc.py`, `test_camera_bridge.py` (fake cam IOC, PVA on 28075/28076). The container-level test is claude-pods `tests/test_camera_pod.py` (opt-in, podman).
+
 ## Not done yet
 
-These are plan Steps C, E and F:
-- the `Screen` sim device and the adsim Peaks camera bridge (the ray bundle could drive a real image instead)
+These are plan Steps C (rest), E and F:
+- the 42 m beam-defining slit and beam-pipe apertures (deferred by Jamie)
+- GUI models for the ladder and the cameras; camera images in Tiled
 - optics effects (`m1.thermal_drift`, orbit, backlash, burn)
 - grating dispersion
 

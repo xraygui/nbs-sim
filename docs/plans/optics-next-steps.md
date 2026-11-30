@@ -67,6 +67,8 @@ Written 2026-11-30, after Steps A, B and D were done on `t/xrt-optics` (nbs-sim 
 
 ## Step C: screens, cameras and slits at the intermediate focus
 
+> **Status (2026-11-30):** part 1 (screens, cameras via pvaDriver, the multimesh reference ladder) is built on `t/optics-cameras`: see `docs/plans/2026-11-30-cameras-multimesh-design.md` and `beam-optics.md`. The 42 m slit and apertures are deferred.
+
 **Screen device** (`nbs_sim.devices.screens.Screen`, modelled on `SSTShutter`):
 - PVs `Cmd:In-Cmd`, `Cmd:Out-Cmd`, `In-Sts` (1 = in) and `Pos-Sts` (0 out, 1 in, 2 moving), with `move_time` (default 2 s). Register it in the `nbs_sim.devices` entry point.
 - **claude-pods:**
@@ -82,7 +84,7 @@ Written 2026-11-30, after Steps A, B and D were done on `t/xrt-optics` (nbs-sim 
    - Limit: a single Gaussian spot.
    - claude-pods needs an adsim container added.
 2. **A real image from the rays** (now possible): give screens `rays = true` too, and have the camera build its image from the ray bundle or the screen `Profile`. Clipped and non-Gaussian spots, slit edges and burns all come out right.
-   - It needs a driver that takes external frames: pvaDriver (publish an NTNDArray via p4p) or ADURL (write image files). Neither is in the prjemian image, so this needs a custom image.
+   - It needs a driver that takes external frames: pvaDriver (publish an NTNDArray via p4p) or ADURL (write image files). (Corrected 2026-11-30: both `pvaDriverApp` and `URLDriverApp` are built in the stock prjemian image, with all common plugins, so no custom image is needed.)
    - It fits better with realistic slit tests.
 
 Either way, bluesky stays plain areaDetector, and Stats is what plans use. Open question from the original plan: whether agents get PNG images through `nbs-cli` or only Stats.
