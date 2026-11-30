@@ -171,7 +171,8 @@ With the bundle:
 
 **Behaviour changes with the bundle:**
 - The sample counts as hit wherever it is along the beam. The old 0.2 mm depth tolerance no longer applies; focus instead comes from the rays' divergence.
-- Edge scans have the beam's real shape and size. In the claude example that's the 19 × 6 µm xrt focus.
+- Edge scans have the beam's real shape and size. In nbs-sim's `examples/claude-optics` that's the 19 × 6 µm xrt focus. The claude-pods layout defocuses M3 (f_x = 3.55 m, f_y = 3.38 m) for a ~1 mm FWHM spot like the real endstation. Live there, the 10–90% edge width is 1.10 mm, and at an edge the mixture is about {sample: 0.52, bar: 0.48}.
+- `Sim:Fractions`, `Sim:Overlap` and `Sim:SampleID` refresh on the manipulator's 0.2 s scan. Detector reads (sc, i1) compute the hits on demand, so they never lag a move. A client scanning with the PVs themselves should wait at least 0.2 s per point.
 
 **Direction of travel.** Rays travel +y in nbs-bl manipulator coordinates. That's the only direction consistent with `SampleMap.locate`'s facing rule (0 < r − grazing < 180) given its −r point rotation. The device descriptions' "beam along −y" therefore names the axis, not the direction.
 
