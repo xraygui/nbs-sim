@@ -70,8 +70,8 @@ _TYPE_KEYS = {
                "pitch", "translation", "roll", "focal_x_m", "focal_y_m"},
     "slit": {"top", "bottom", "inboard", "outboard"},
     "aperture": {"shape", "half_x_mm", "half_y_mm"},
-    "screen": {"inserted", "extent_mm", "bins", "blur_mm"},
-    "marker": set(),
+    "screen": {"inserted", "extent_mm", "bins", "blur_mm", "rays"},
+    "marker": {"rays"},
 }
 
 
@@ -142,6 +142,8 @@ class ElementSpec:
     extent_mm: tuple = (-10.0, 10.0, -10.0, 10.0)
     bins: tuple | None = None
     blur_mm: float = 0.0
+    # screen or marker: publish the ray bundle here (<name>:Rays)
+    rays: bool = False
 
     def inputs(self):
         names = ("pitch", "translation", "roll", "focal_x_m", "focal_y_m",
@@ -277,7 +279,11 @@ def _element(spec, where):
         kw.update(shape=shape,
                   half_x_mm=_num(spec.get("half_x_mm", math.inf), w),
                   half_y_mm=_num(spec.get("half_y_mm", math.inf), w))
-    elif typ == "screen":
+    if typ in ("screen", "marker") and "rays" in spec:
+        if not isinstance(spec["rays"], bool):
+            raise LayoutError(f"{w}: rays must be true or false")
+        kw["rays"] = spec["rays"]
+    if typ == "screen":
         if "inserted" in spec:
             kw["inserted"] = parse_condition(spec["inserted"], f"{w} inserted")
         if "extent_mm" in spec:

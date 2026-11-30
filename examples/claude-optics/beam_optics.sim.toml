@@ -93,3 +93,4 @@ name = "sample"
 node = "es_chamber"
 type = "marker"
 s = 50.0
+rays = true                 # NBS_OPTICS:sample:Rays, for the sim manipulator

@@ -10,6 +10,20 @@ from ..effects import Effect, Param
 from ..samples import norm_erf
 
 
+def misalignment_affine(misalignment, attachment_z=464):
+    """``(rot, attach, shift)`` of ``bar_misalignment``: a true-bar point is
+    ``attach + rot @ (p - attach) + shift`` for an ideal-bar point ``p``."""
+    m = {k: float(misalignment.get(k, 0)) for k in ("x", "y", "angle", "tilt_x", "tilt_y")}
+    a, tx, ty = (np.radians(m[k]) for k in ("angle", "tilt_x", "tilt_y"))
+    rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    rx = np.array([[1, 0, 0], [0, np.cos(tx), -np.sin(tx)], [0, np.sin(tx), np.cos(tx)]])
+    ry = np.array([[np.cos(ty), 0, np.sin(ty)], [0, 1, 0], [-np.sin(ty), 0, np.cos(ty)]])
+    rot = rx @ ry @ rz
+    attach = np.array([0.0, 0.0, attachment_z])
+    shift = np.array([m["x"], m["y"], 0.0])
+    return rot, attach, shift
+
+
 def bar_misalignment(misalignment, attachment_z=464):
     """
     A rigid misalignment of the sample bar, as a pair of functions.
@@ -32,14 +46,7 @@ def bar_misalignment(misalignment, attachment_z=464):
     forward, inverse : callable
         Map a point on the ideal bar to the true bar, and back.
     """
-    m = {k: float(misalignment.get(k, 0)) for k in ("x", "y", "angle", "tilt_x", "tilt_y")}
-    a, tx, ty = (np.radians(m[k]) for k in ("angle", "tilt_x", "tilt_y"))
-    rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
-    rx = np.array([[1, 0, 0], [0, np.cos(tx), -np.sin(tx)], [0, np.sin(tx), np.cos(tx)]])
-    ry = np.array([[np.cos(ty), 0, np.sin(ty)], [0, 1, 0], [-np.sin(ty), 0, np.cos(ty)]])
-    rot = rx @ ry @ rz
-    attach = np.array([0.0, 0.0, attachment_z])
-    shift = np.array([m["x"], m["y"], 0.0])
+    rot, attach, shift = misalignment_affine(misalignment, attachment_z)
 
     def forward(p):
         return attach + rot @ (np.asarray(p, dtype=float) - attach) + shift

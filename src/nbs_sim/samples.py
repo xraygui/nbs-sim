@@ -173,10 +173,13 @@ class SampleMap:
         self.depth_tolerance = depth_tolerance
         self.charging = ChargingModel(**(charging or {}))
         self.to_ideal = None
+        self.misalignment_affine = None
         if misalignment:
-            from .devices.manipulator import bar_misalignment
+            from .devices.manipulator import bar_misalignment, misalignment_affine
 
             _, self.to_ideal = bar_misalignment(misalignment, attachment_point[2])
+            self.misalignment_affine = misalignment_affine(
+                misalignment, attachment_point[2])
         self.manip_frame = Frame(origin=np.zeros(3))
         attachment_frame = self.manip_frame.make_child_frame(origin=attachment_point)
         self.holder = Standard4SidedBar(width, length)

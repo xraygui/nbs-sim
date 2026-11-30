@@ -64,6 +64,10 @@ class OpticsResult:
     transmission: dict = field(default_factory=dict)  # node -> float
     profiles: dict = field(default_factory=dict)  # screen name -> Profile
     elements: dict = field(default_factory=dict)  # element name -> Moments
+    # element name -> (5, n) array of surviving rays: x, x', y, y' (mm, mrad,
+    # local beam frame, in the element's plane) and weight (fraction of the
+    # source weight), for elements with rays = true
+    rays: dict = field(default_factory=dict)
     elapsed_ms: float = 0.0
 
 
@@ -176,6 +180,10 @@ def collect(layout, per_element, total, bins_default):
     res = OpticsResult()
     for el, (w_in, x, xp, y, yp, w) in zip(layout.elements, per_element):
         res.elements[el.name] = moments(x, xp, y, yp, w, total)
+        if el.rays:
+            alive = w > 0
+            res.rays[el.name] = np.vstack(
+                [x[alive], xp[alive], y[alive], yp[alive], w[alive] / total])
         if el.type == "screen":
             res.profiles[el.name] = histogram(
                 x, y, w, el.extent_mm, el.bins or bins_default, el.blur_mm, total)

@@ -11,6 +11,10 @@ prefix (``[optics] prefix``, default ``NBS_OPTICS:``):
   ``:Transmission`` (the node's geometric clipping, 0 to 1);
 - per screen element: ``{screen}:Profile``, ``:ProfileShape``,
   ``:ProfileExtent`` and ``:Inserted``;
+- per screen or marker with ``rays = true``: ``{name}:Rays``, the surviving
+  rays as a flat float array of 5-tuples (x mm, x' mrad, y mm, y' mrad,
+  weight as a fraction of the source weight; local beam frame, in the
+  element's plane), and ``{name}:RaysCount``;
 - ``Backend`` and ``ComputeTime`` (ms, last computation).
 
 It is sim-only and separate from the beam map IOC, which never imports it.
@@ -85,6 +89,17 @@ class OpticsIOC:
             ch = ReadOnlyDouble(value=1.0, precision=4)
             self.transmission_channels[node] = ch
             self.pvdb[f"{p}{node}:Transmission"] = ch
+        self.ray_channels = {}
+        for el in layout.elements:
+            if el.rays:
+                n = layout.n_particles
+                chans = {
+                    "rays": ReadOnlyDouble(value=[0.0] * 5, max_length=5 * n),
+                    "count": ReadOnlyInteger(value=0),
+                }
+                self.ray_channels[el.name] = chans
+                self.pvdb[f"{p}{el.name}:Rays"] = chans["rays"]
+                self.pvdb[f"{p}{el.name}:RaysCount"] = chans["count"]
         self.screen_channels = {}
         for el in layout.screens():
             nx, ny = el.bins or layout.profile_bins
@@ -128,6 +143,17 @@ class OpticsIOC:
             if self._written.get((name, "profile")) != digest:
                 self._written[(name, "profile")] = digest
                 await chans["profile"].write(data.ravel().astype(float).tolist())
+        for name, chans in self.ray_channels.items():
+            rays = res.rays.get(name)
+            if rays is None:
+                continue
+            flat = np.ascontiguousarray(rays.T).ravel()  # ray-major 5-tuples
+            digest = hash(flat.tobytes())
+            if self._written.get((name, "rays")) != digest:
+                self._written[(name, "rays")] = digest
+                # count first: a reader seeing new Rays knows how many
+                await chans["count"].write(int(rays.shape[1]))
+                await chans["rays"].write(flat.tolist() if flat.size else [0.0] * 5)
         await self.pvdb[f"{self.prefix}ComputeTime"].write(float(res.elapsed_ms))
 
     # ---- loop and inputs ------------------------------------------------

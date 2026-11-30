@@ -1,0 +1,4 @@
+sample_id, sample_name, side, x1, y1, x2, y2, spectrum, signal_scale, noise, charging, description
+A, sample_a, 1, 7.25, 15, 17.25, 25, spectra/A.csv, 1.0, 1, 0, flat yield 2
+B, sample_b, 1, 7.25, 25, 17.25, 35, spectra/B.csv, 1.0, 1, 0, flat yield 5; touches A at y = 25
+C, sample_c, 2, 7.25, 45, 17.25, 55, spectra/A.csv, 1.0, 1, 0, on side 2
