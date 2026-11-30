@@ -143,6 +143,40 @@ Deviations from the plan, and choices it left open:
 
 The sim hexapods serve X/Y/Z in mm and R/P/Yaw in mrad, with EGU set on the PVs, so every mirror input uses scale 1 with `units` noted in the layout. Which M3 axis is normal to its surface (Y is assumed) is open; the claude beamline has no physical counterpart.
 
+## The beam at the sample (plan Step D)
+
+The beam at the sample is a ray bundle, not moments, so it isn't treated as a Gaussian.
+
+**Optics side.** A screen or marker with `rays = true` gets `<name>:Rays` and `:RaysCount` from the optics IOC. `Rays` holds every surviving ray at that plane as 5-tuples: x and x′, y and y′ in the local beam frame (mm, mrad), and a weight as a fraction of the source weight. So the weights sum to the transmission up to there. The claude example's `sample` marker publishes them.
+
+**Manipulator side.** `nbs_sim.beam_on_sample` traces each ray from that plane to the first surface it meets: a sample's rectangle (raised by its thickness), or a face or end of the bar. It uses the same geometry and misalignment model as `SampleMap`, and gives:
+- the fraction of the beam on each sample, on the bare bar (`bar`) and missing the bar
+- where each sample's rays land
+
+Configure it with `sim_conf.toml` keys on the manipulator:
+
+| Key | Meaning |
+| --- | --- |
+| `beam_rays` | the rays PV, e.g. `"NBS_OPTICS:sample:Rays"` |
+| `beam_frame` | beam x (outboard) and y (up) onto manipulator axes; default `{ x = "+x", y = "-z" }` |
+| `bar_spectrum` | `energy,yield` CSV for the bare bar (aluminium and its oxide); default: the sim's generic `all_edges` spectrum |
+
+With the bundle:
+- **sc** = flux × Σ fraction × yield, over each sample (with its charging baseline at that sample's hit centroid) and the bare bar.
+- **i1 and `transmission`** = the fraction that misses the bar.
+- **`Sim:Overlap`** = the fraction that hits. **`Sim:SampleID`** = the sample with the largest share.
+- **`Sim:Fractions`** gives the whole mixture as JSON.
+- Hits are computed when a detector reads, cached per (motor position, bundle). An alignment scan therefore sees each move at once, in about 3 ms for 4000 rays and 13 samples. An energy scan re-traces the optics once per step and republishes the bundle.
+- Without the bundle (no optics IOC, or `beam_rays` unset), the manipulator behaves as before: a 1 mm beam at the motor origin.
+
+**Behaviour changes with the bundle:**
+- The sample counts as hit wherever it is along the beam. The old 0.2 mm depth tolerance no longer applies; focus instead comes from the rays' divergence.
+- Edge scans have the beam's real shape and size. In the claude example that's the 19 × 6 µm xrt focus.
+
+**Direction of travel.** Rays travel +y in nbs-bl manipulator coordinates. That's the only direction consistent with `SampleMap.locate`'s facing rule (0 < r − grazing < 180) given its −r point rotation. The device descriptions' "beam along −y" therefore names the axis, not the direction.
+
+Tests: `tests/sim/test_beam_on_sample.py` (geometry against `locate`, edge-scan erf, mixtures, misses, back faces, focus, misalignment) and `tests/sim/test_manipulator_rays.py` (mixture yield, bar spectrum, i1, cache, charging). `tests/sim/test_step_d.py` is the plan's done-when, on both backends: +0.05 mrad of M3 pitch moves the edge-scan centre by 0.50 mm.
+
 ## Enum-name conditions (beam map)
 
 Map conditions (and a screen's `inserted`) accept a string with `eq` or `ne`, for example `{ pv = "SR-OPS{}Mode-Sts", eq = "Operations" }`. The map IOC monitors such PVs as strings, so an enum compares by state name. The value is kept under `Condition.key` (the PV name plus ` (string)`), apart from any numeric use of the same PV. Scenario `when` steps read string conditions the same way.
@@ -168,7 +202,6 @@ The IOC tests use CA ports 28064/28065 on loopback.
 
 These are plan Steps C to F:
 - the `Screen` sim device and the adsim Peaks camera bridge
-- the beam at the sample in the manipulator (`BeamInput` fields)
 - optics effects (`m1.thermal_drift`, orbit, backlash, burn)
 - grating dispersion
 - the claude-pods port of the example, and a live trial

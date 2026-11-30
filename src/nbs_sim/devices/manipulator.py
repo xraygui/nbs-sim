@@ -1,4 +1,8 @@
 from .motors import FakeMotor, FakeFMBOMotor
+import asyncio
+import json
+import logging
+
 from caproto import ChannelType
 from caproto.server import PVGroup, SubGroup, pvproperty
 from nbs_bl.geometry.frames import make_regular_polygon
@@ -8,6 +12,8 @@ from os.path import isabs, join
 
 from ..effects import Effect, Param
 from ..samples import norm_erf
+
+log = logging.getLogger(__name__)
 
 
 def misalignment_affine(misalignment, attachment_z=464):
@@ -74,7 +80,12 @@ class ManipulatorBase(PVGroup):
 
     @transmission.scan(period=0.2)
     async def transmission(self, instance, async_lib):
-        await instance.write(value=float(norm_erf(self.distance_to_beam(), 1)))
+        self._start_rays()
+        hits = self.beam_hits()
+        if hits is not None:
+            await instance.write(value=float(hits.miss))
+        else:
+            await instance.write(value=float(norm_erf(self.distance_to_beam(), 1)))
 
     # The sample model for devices in other processes (nbs_sim.sdk.SampleInput)
     overlap = pvproperty(
@@ -83,12 +94,27 @@ class ManipulatorBase(PVGroup):
     )
     sample_id = pvproperty(
         value="", dtype=ChannelType.STRING, read_only=True, name="Sim:SampleID",
-        doc="Id of the sample in the beam, or empty",
+        doc="Id of the sample in the beam (the largest share), or empty",
+    )
+    fractions = pvproperty(
+        value="{}", dtype=ChannelType.CHAR, max_length=2048, read_only=True,
+        name="Sim:Fractions", report_as_string=True,
+        doc="JSON: fraction of the beam on each sample and the bar (from the "
+            "optics ray bundle; {} without it)",
     )
 
     @overlap.scan(period=0.2)
     async def overlap(self, instance, async_lib):
-        await instance.write(value=float(norm_erf(-self.distance_to_beam(), 1)))
+        self._start_rays()
+        hits = self.beam_hits()
+        if hits is not None:
+            await instance.write(value=float(hits.hit))
+            text = json.dumps({k: round(v, 4) for k, v in sorted(hits.fractions.items())})
+        else:
+            await instance.write(value=float(norm_erf(-self.distance_to_beam(), 1)))
+            text = "{}"
+        if text != self.fractions.value:
+            await self.fractions.write(text)
         sample = self.current_sample() or ""
         if sample != self.sample_id.value:
             await self.sample_id.write(sample)
@@ -117,11 +143,26 @@ class ManipulatorBase(PVGroup):
         sample_file=None,
         misalignment=None,
         charging=None,
+        beam_rays=None,
+        beam_frame=None,
+        bar_spectrum=None,
         **kwargs,
     ):
         super().__init__(prefix, parent=parent)
         self.sample_file = sample_file
         self.charging = charging
+        # The optics IOC's ray bundle at the sample (e.g.
+        # "NBS_OPTICS:sample:Rays"): with it, overlap, transmission, the
+        # sample in the beam and the sample current come from where the rays
+        # land (nbs_sim.beam_on_sample) instead of a 1 mm beam at the origin.
+        self.beam_rays = beam_rays
+        self.beam_frame = beam_frame
+        self.bar_spectrum = bar_spectrum
+        self.bar_spline = None
+        self._rays = None
+        self._rays_task = None
+        self._target = None
+        self._hits_cache = (None, None)
         self.sample_map = None
         self.misalignment = misalignment
         if misalignment:
@@ -167,7 +208,15 @@ class ManipulatorBase(PVGroup):
         return make_regular_polygon(width, length, 4, points=moved)
 
     def load_sample_map(self, basedir=""):
-        """Load ``sample_file`` (relative paths are taken from ``basedir``)."""
+        """Load ``sample_file`` and ``bar_spectrum`` (relative paths are taken
+        from ``basedir``)."""
+        if self.bar_spectrum:
+            from scipy.interpolate import UnivariateSpline
+
+            bpath = self.bar_spectrum if isabs(self.bar_spectrum) else join(basedir, self.bar_spectrum)
+            data = np.loadtxt(bpath, delimiter=",", skiprows=1)
+            self.bar_spline = UnivariateSpline(data[:, 0], data[:, 1], s=0, ext=3)
+            print(f"Bar spectrum {bpath}")
         if self.sample_file is None:
             return
         from ..samples import SampleMap
@@ -179,9 +228,71 @@ class ManipulatorBase(PVGroup):
         self.sample_map = SampleMap(
             path, misalignment=self.misalignment, charging=self.charging
         )
+        self._target = None
+
+    # ---- the optics ray bundle --------------------------------------------
+    def _start_rays(self):
+        """Subscribe to ``beam_rays`` once, from the running event loop."""
+        if self.beam_rays and self._rays_task is None:
+            self._rays_task = asyncio.get_running_loop().create_task(self._watch_rays())
+
+    async def _watch_rays(self):
+        from ..beam_on_sample import Rays
+        from ..sdk import _context
+
+        seq = 0
+        ctx = _context()
+        try:
+            async for event, context, data in ctx.monitor(
+                self.beam_rays, data_type=ChannelType.DOUBLE
+            ):
+                if event == "connection":
+                    if data != "connected":
+                        self._rays = None  # back to the 1 mm beam
+                        log.warning("%s disconnected", self.beam_rays)
+                    else:
+                        log.info("%s connected", self.beam_rays)
+                    continue
+                seq += 1
+                self._rays = Rays.from_flat(data.data, seq=seq)
+        except Exception:
+            log.exception("Watching %s failed", self.beam_rays)
+            self._rays = None
+
+    def beam_target(self):
+        """The bar (and samples) as surfaces for rays, built once."""
+        if self._target is None:
+            from ..beam_on_sample import BeamTarget
+
+            if self.sample_map is not None:
+                self._target = BeamTarget.from_sample_map(self.sample_map, self.beam_frame)
+            else:
+                self._target = BeamTarget.bare_bar(
+                    misalignment=self.misalignment, beam_frame=self.beam_frame)
+        return self._target
+
+    def beam_hits(self):
+        """Where the optics' rays land (``beam_on_sample.Hits``), or None
+        without a ray bundle. Cached per motor position and bundle."""
+        rays = self._rays
+        if rays is None:
+            return None
+        key = (self.motor_position(), rays.seq)
+        if self._hits_cache[0] != key:
+            self._hits_cache = (key, self.beam_target().hits(rays, key[0]))
+        return self._hits_cache[1]
+
+    def bar_yield(self, energy):
+        """Yield of the bare bar (``bar_spectrum``), or None if not set."""
+        if self.bar_spline is None:
+            return None
+        return float(self.bar_spline(energy))
 
     def current_sample(self):
         """Id of the sample in the beam, or None if there is no map or no sample."""
+        hits = self.beam_hits()
+        if hits is not None:
+            return hits.dominant_sample()
         if self.sample_map is None:
             return None
         return self.sample_map.sample_at(*self.motor_position())

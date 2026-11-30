@@ -99,3 +99,15 @@ def test_xrt_backend_in_worker(procs, ca, tmp_path):
     write(ca, M1P, 0.1)
     assert wait_for(near(ca, O + "fs1:CenX", 1.0, 0.08))
     assert read(ca, O + "es_chamber:SigX") > 0.015  # toroid aberrations
+
+
+def test_rays_at_the_sample(procs, ca):
+    start(procs, ca, map_ioc=False)
+    assert wait_for(lambda: read(ca, O + "sample:RaysCount") > 3000)
+    n = int(read(ca, O + "sample:RaysCount"))
+    flat = read(ca, O + "sample:Rays", whole=True)
+    assert len(flat) == 5 * n
+    rays = flat.reshape(n, 5)
+    assert 0.9 < rays[:, 4].sum() <= 1.0  # weight reaching the sample
+    write(ca, M1P, 0.1)  # M3 clips about half: fewer, lighter rays
+    assert wait_for(lambda: read(ca, O + "sample:RaysCount") < 0.7 * n)

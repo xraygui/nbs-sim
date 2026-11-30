@@ -199,6 +199,9 @@ class Beamline(BeamlineModel, PVGroup):
         the sample's charging baseline; ``beam_on`` False reads it without
         charging the spot further."""
         manip = self.sample_manipulator()
+        hits = manip.beam_hits() if hasattr(manip, "beam_hits") else None
+        if hits is not None:
+            return self.mixture_yield(manip, hits, energy, fwhm, beam_on)
         if manip is None or getattr(manip, "sample_map", None) is None:
             return None
         hit = manip.locate_sample()
@@ -214,6 +217,30 @@ class Beamline(BeamlineModel, PVGroup):
             value += scale * sample_map.charging_baseline(
                 sample_id, sx, sy, beam_on, energy
             )
+        return value
+
+    def mixture_yield(self, manip, hits, energy, fwhm=None, beam_on=True):
+        """Yield of everything the optics' rays hit: each sample's spectrum
+        (with its charging baseline at that sample's hit centroid) and the
+        bare bar's, weighted by the fraction of the beam on each. Rays that
+        miss the bar give nothing."""
+        from .beam_on_sample import BAR
+
+        if fwhm is None:
+            fwhm = self.energy_resolution(energy)
+        sample_map = getattr(manip, "sample_map", None)
+        scale = manip.charging_scale() if hasattr(manip, "charging_scale") else 1.0
+        value = 0.0
+        for key, frac in hits.fractions.items():
+            if key == BAR:
+                bar = manip.bar_yield(energy) if hasattr(manip, "bar_yield") else None
+                value += frac * (bar if bar is not None else float(self.yspl(energy)))
+                continue
+            value += frac * sample_map.spectrum(key, energy, fwhm)
+            if scale:
+                sx, sy = hits.centroids[key]
+                value += frac * scale * sample_map.charging_baseline(
+                    key, sx, sy, beam_on, energy)
         return value
 
     def sample_noise(self):
@@ -257,6 +284,9 @@ class Beamline(BeamlineModel, PVGroup):
 
     def distance_func(self, transmission=False):
         manip = self.sample_manipulator()
+        hits = manip.beam_hits() if hasattr(manip, "beam_hits") else None
+        if hits is not None:
+            return hits.miss if transmission else hits.hit
         if manip is not None:
             dist = manip.distance_to_beam()
         else:
