@@ -52,6 +52,7 @@ except ModuleNotFoundError:  # pragma: no cover
 log = logging.getLogger(__name__)
 
 SINGLE, MULTIPLE, CONTINUOUS = 0, 1, 2
+MIN_WAIT_S = 0.05
 
 
 def load_cameras(path):
@@ -86,7 +87,16 @@ class _Monitors:
         self.values[name] = None
         if callback is not None:
             self.callbacks.setdefault(name, []).append(callback)
-        (pv,) = self.ctx.get_pvs(name, timeout=2.0)
+        def on_connection(pv, state, name=name):
+            # caproto sends nothing on a disconnect: forget the value, so an
+            # unknown state isn't the last known one
+            if state != "connected":
+                with self.lock:
+                    self.values[name] = None
+
+        self._cbs.append(on_connection)
+        (pv,) = self.ctx.get_pvs(name, timeout=2.0,
+                                 connection_state_callback=on_connection)
         sub = pv.subscribe()
 
         def cb(sub, response, name=name):
@@ -215,8 +225,10 @@ class _Camera:
             posted = 0
             while not self.stop.is_set():
                 exposure = float(self._cam("AcquireTime_RBV", 0.0))
-                wait = exposure if posted == 0 else max(
-                    exposure, float(self._cam("AcquirePeriod_RBV", 0.0)))
+                # pvaDriver restarts its monitor on Acquire: a frame posted
+                # before that is lost, so never post sooner than MIN_WAIT_S
+                wait = max(exposure, MIN_WAIT_S) if posted == 0 else max(
+                    exposure, float(self._cam("AcquirePeriod_RBV", 0.0)), MIN_WAIT_S)
                 if self.stop.wait(wait):
                     return
                 if posted > 0 and not self.acquiring():

@@ -112,3 +112,10 @@ def test_ref_detector_without_ladder_unchanged():
     bl = Beamline(config=EMPTY, prefix="SIM:")
     det = ref_detector(bl)
     assert det.kind_signal() == pytest.approx(float(bl.refspl(420.0)))
+
+
+def test_initial_position_and_limits(refdir):
+    # Starting at 0 would put half the beam on the frame (review I4)
+    mm = RayMultiMesh("T:", reference_file="references.csv", initial_position=133.5)
+    assert mm.x.initial_value == 133.5
+    assert mm.x.defaults["user_limits"] == (0.0, 160.0)

@@ -232,3 +232,43 @@ def test_fresh_frame_posted_on_reconnect(pvs, pva):
         assert centroid_col(frames.since(n0)[-1][1]) == pytest.approx(319.5 + 20, abs=1.0)
     finally:
         bridge.stop()
+
+
+def test_disconnect_forgets_values(pvs, pva):
+    # The screen's IOC goes away: unknown state is dark, not the last image (review I5)
+    screen = spawn([str(HERE / "fake_screen_ioc.py")])
+    bridge = run_bridge(spec(rays_pv="TSCR:Rays", visible_when={"pv": "TSCR:In-Sts", "eq": 1}))
+    try:
+        frames = Frames(pva, IMAGE)
+        n0 = settle(frames)
+        assert wait_for(lambda: bridge.mon.get("TSCR:Rays") is not None, timeout=15)
+        trigger(pvs)
+        assert wait_for(lambda: frames.count() > n0, timeout=3)
+        assert frames.since(n0)[-1][1].max() > DARK + 100  # beam while connected
+        screen.terminate()
+        screen.wait(10)
+        assert wait_for(lambda: bridge.mon.get("TSCR:In-Sts") is None, timeout=15)
+        n1 = frames.count()
+        trigger(pvs)
+        assert wait_for(lambda: frames.count() > n1, timeout=3)
+        assert frames.since(n1)[-1][1].max() <= DARK + 6 * READ
+    finally:
+        bridge.stop()
+        if screen.poll() is None:
+            screen.terminate()
+
+
+def test_zero_exposure_still_waits(pvs, pva):
+    # pvaDriver restarts its monitor on Acquire: a frame posted at once can
+    # arrive before it and be lost (review)
+    bridge = run_bridge(spec())
+    try:
+        frames = Frames(pva, IMAGE)
+        n0 = settle(frames)
+        pvs["AcquireTime_RBV"].write([0.0], wait=True)
+        time.sleep(0.2)
+        t0 = trigger(pvs)
+        assert wait_for(lambda: frames.count() > n0, timeout=3)
+        assert frames.since(n0)[0][0] - t0 >= 0.04
+    finally:
+        bridge.stop()

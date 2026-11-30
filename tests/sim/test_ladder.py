@@ -79,3 +79,13 @@ def test_yield_follows_the_spectrum(ladder):
 
 def test_position_name(ladder):
     assert ladder.position_name("6") == "CrFeCoNi"
+
+
+def test_phosphor_rays_keep_source_weights(ladder):
+    # Weights are fractions of the source, as the optics IOC publishes them, so
+    # upstream losses dim the phosphor camera (review I6)
+    half = Rays.gaussian(n=20000, sig_x=0.3, sig_y=0.3, seed=3)
+    half.w = half.w * 0.5
+    h = ladder.hits(half, 5.0)
+    assert h.phosphor.total == pytest.approx(0.5, rel=0.02)
+    assert h.fractions["9"] == pytest.approx(1.0, rel=0.02)

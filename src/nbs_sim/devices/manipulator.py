@@ -363,7 +363,7 @@ class RayMultiMesh(RayBundleMixin, MultiMesh):
     for the camera bridge), every 0.2 s. The sim beamline's ``ref``
     detector reads the mixture of reference spectra through
     ``Beamline.reference_yield``. Before a bundle arrives a pencil beam
-    stands in.
+    stands in. ``initial_position`` (mm) is where the motor starts.
     """
 
     transmission = pvproperty(
@@ -395,8 +395,13 @@ class RayMultiMesh(RayBundleMixin, MultiMesh):
     )
 
     def __init__(self, prefix, parent=None, reference_file=None, beam_rays=None,
-                 **kwargs):
+                 initial_position=None, **kwargs):
         super().__init__(prefix, parent=parent, **kwargs)
+        # The ladder's positions run to 153 mm; start on a position, not the
+        # frame (motor 0 puts half the beam on it)
+        self.x.defaults["user_limits"] = (0.0, 160.0)
+        if initial_position is not None:
+            self.x.initial_value = float(initial_position)
         self.reference_file = reference_file
         self.beam_rays = beam_rays
         self.ladder = None

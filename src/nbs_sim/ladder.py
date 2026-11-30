@@ -54,7 +54,8 @@ class LadderHits:
     fraction of the bundle's weight on them (the frame is left out);
     ``transmission`` is the fraction that passes downstream; ``phosphor``
     holds the rays on the phosphor (x across, y along the ladder from the
-    phosphor's centre, mm), or None if none land there."""
+    phosphor's centre, mm; weights as in the bundle), or None if none land
+    there."""
 
     fractions: dict = field(default_factory=dict)
     transmission: float = 1.0
@@ -120,8 +121,10 @@ class Ladder:
             res.fractions[p.pid] = wp / total
             passed += p.transmission * wp
             if p.kind == "phosphor":
+                # keep the bundle's weights (fractions of the source), so
+                # upstream losses dim the phosphor camera
                 res.phosphor = Rays(x[sel], rays.xp[sel], u[sel] - p.centre,
-                                    rays.yp[sel], w[sel] / total, rays.seq)
+                                    rays.yp[sel], w[sel], rays.seq)
         res.transmission = passed / total
         return res
 
