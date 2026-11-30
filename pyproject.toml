@@ -53,6 +53,9 @@ nbs-sim-ctl = "nbs_sim.simctl.cli:main"
 nbs-sim-scenario = "nbs_sim.simctl.scenario:main"
 nbs-sim-refspectra = "nbs_sim.refspectra:main"
 
+[project.entry-points."nbs_sim.devices"]
+screen = "nbs_sim.devices.screens:Screen"
+
 [project.urls]
 Homepage = "https://github.com/xraygui/nbs-sim"
 
