@@ -9,7 +9,8 @@ class Screen(PVGroup):
     """
     A diagnostic screen on an in/out actuator.
 
-    Writing ``Cmd:In-Cmd`` or ``Cmd:Out-Cmd`` starts a move of
+    Writing 1 to ``Cmd:In-Cmd`` (insert), 0 to ``Cmd:In-Cmd`` or anything to
+    ``Cmd:Out-Cmd`` (retract) starts a move of
     ``move_time`` seconds: ``Pos-Sts`` reads 2 while moving, then 1 (in) or
     0 (out), and ``In-Sts`` reads 1 only once the screen is fully in. A
     command while moving retargets the move. The screen starts out.
@@ -43,7 +44,9 @@ class Screen(PVGroup):
 
     @in_cmd.putter
     async def in_cmd(self, instance, value):
-        self._start_move(IN)
+        # 1 inserts, 0 retracts: a plain EpicsSignal (read In-Sts, write
+        # Cmd:In-Cmd) can drive the screen
+        self._start_move(IN if value else OUT)
         return value
 
     @out_cmd.putter
