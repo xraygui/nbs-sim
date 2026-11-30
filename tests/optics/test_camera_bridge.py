@@ -64,7 +64,7 @@ def fake():
 @pytest.fixture
 def pvs(ca, fake):
     names = ["Acquire_RBV", "AcquireTime_RBV", "AcquirePeriod_RBV", "ImageMode_RBV",
-             "NumImages_RBV"]
+             "NumImages_RBV", "PvConnection_RBV"]
     got = ca.get_pvs(*[f"TCAM:cam1:{n}" for n in names], "TCAM:In-Sts", "TCAM:PvNamePuts",
                      timeout=10)
     for pv in got:
@@ -203,3 +203,32 @@ def test_load_cameras(tmp_path):
     assert c.visible_when == {"pv": "A:In-Sts", "eq": 1}
     assert c.centre_mm == (0.1, 0.2)
     assert c.pixel_mm == 0.02
+
+
+def test_pvname_rewritten_when_driver_disconnects(pvs):
+    # pvaDriver boots with an empty PV name (PvName is PINI): a camera IOC that
+    # restarts after the bridge needs PvName written again
+    bridge = run_bridge(spec())
+    try:
+        assert wait_for(lambda: pvs["PvNamePuts"].read().data[0] >= 1, timeout=10)
+        n = pvs["PvNamePuts"].read().data[0]
+        pvs["PvConnection_RBV"].write([0], wait=True)
+        assert wait_for(lambda: pvs["PvNamePuts"].read().data[0] > n, timeout=15)
+    finally:
+        bridge.stop()
+
+
+def test_fresh_frame_posted_on_reconnect(pvs, pva):
+    # pvaDriver hands the PV's current value to the first Acquire after a
+    # connect: keep it current
+    bridge = run_bridge(spec())
+    try:
+        frames = Frames(pva, IMAGE)
+        n0 = settle(frames)
+        pvs["PvConnection_RBV"].write([0], wait=True)
+        time.sleep(0.3)
+        pvs["PvConnection_RBV"].write([1], wait=True)
+        assert wait_for(lambda: frames.count() > n0, timeout=3)
+        assert centroid_col(frames.since(n0)[-1][1]) == pytest.approx(319.5 + 20, abs=1.0)
+    finally:
+        bridge.stop()

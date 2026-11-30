@@ -23,6 +23,7 @@ class FakeCam(PVGroup):
     pv_name = pvproperty(value="", dtype=ChannelType.CHAR, max_length=256,
                          name="cam1:PvName")
     pv_name_puts = pvproperty(value=0, dtype=int, name="PvNamePuts")
+    pv_connection = pvproperty(value=1, dtype=int, name="cam1:PvConnection_RBV")
     rays = pvproperty(value=flat_rays(), dtype=float, max_length=5 * 4000, name="Rays")
     in_sts = pvproperty(value=1, dtype=int, name="In-Sts")
     path_clear = pvproperty(value=1, dtype=int, name="PathClear")

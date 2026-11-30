@@ -18,9 +18,15 @@ visible (``visible_when``; unknown counts as not visible) or the beam map
 says the path to the screen is blocked (``path_clear_pv``; unknown counts
 as clear). ``current_pv`` scales by ring current over ``ref_current_ma``.
 
-On start the bridge writes each camera's ``cam1:PvName`` (retrying until the
-IOC is up), which makes pvaDriver reconnect at once instead of after its
-search backoff.
+pvaDriver's ``PvName`` record is processed at IOC boot with no saved value,
+so the driver starts with an empty PV name and stays disconnected until
+``PvName`` is written. The bridge writes each camera's ``cam1:PvName`` on
+start (retrying until the IOC is up) and again whenever
+``cam1:PvConnection_RBV`` stays Down, e.g. after the camera IOC restarts.
+
+pvaDriver hands the PV's current value to the first Acquire after a
+(re)connect, at once. So when ``PvConnection_RBV`` goes Up the bridge posts
+a fresh frame, keeping that value current.
 
 Config: a TOML file of ``[[camera]]`` tables whose keys are
 ``render.CameraSpec`` fields.
@@ -128,6 +134,8 @@ class _Camera:
         self.rng = np.random.default_rng()
         p = spec.cam_prefix
         self.acquire_pv = p + "Acquire_RBV"
+        self.connection_pv = p + "PvConnection_RBV"
+        self.prev_connection = None
         for name in ("AcquireTime_RBV", "AcquirePeriod_RBV", "ImageMode_RBV",
                      "NumImages_RBV"):
             mon.watch(p + name)
@@ -137,6 +145,7 @@ class _Camera:
             if name:
                 mon.watch(name)
         mon.watch(self.acquire_pv, self._acquire_changed)
+        mon.watch(self.connection_pv, self._connection_changed)
 
     # ---- state ------------------------------------------------------------
     def _cam(self, name, default):
@@ -171,6 +180,25 @@ class _Camera:
     # ---- frames -------------------------------------------------------------
     def frame(self, exposure):
         return render(self.rays(), self.spec, exposure, self.scale(), self.rng)
+
+    def connected(self):
+        """pvaDriver's PvConnection_RBV: True Up, False Down, None unknown."""
+        v = self.mon.scalar(self.connection_pv)
+        return None if v is None else bool(v)
+
+    def _connection_changed(self, data):
+        value = int(data[0]) if len(data) else 0
+        up = value == 1 and self.prev_connection == 0
+        self.prev_connection = value
+        if up and not self.stop.is_set() and not self.acquiring():
+            threading.Thread(target=self._post_current, daemon=True,
+                             name=f"camera-{self.spec.name}-fresh").start()
+
+    def _post_current(self):
+        try:
+            self.pv.post(self.frame(float(self._cam("AcquireTime_RBV", 0.0))))
+        except Exception:
+            log.exception("camera %s: posting a fresh frame failed", self.spec.name)
 
     def _acquire_changed(self, data):
         value = int(data[0]) if len(data) else 0
@@ -235,24 +263,46 @@ class CameraBridge:
             self.server = Server(providers=[providers])
         else:
             self.server = Server(providers=[providers], conf=self.pva_conf, useenv=False)
-        for spec in self.specs:
-            threading.Thread(target=self._announce, args=(spec,), daemon=True,
-                             name=f"announce-{spec.name}").start()
+        for cam in self.cameras:
+            threading.Thread(target=self._supervise, args=(cam,), daemon=True,
+                             name=f"announce-{cam.spec.name}").start()
         log.info("Serving %s", ", ".join(s.image_pv for s in self.specs))
 
+    DOWN_GRACE_S = 3.0      # PvConnection Down this long: write PvName again
+    REANNOUNCE_S = 10.0     # at most this often
+
     def _announce(self, spec):
-        """Write cam1:PvName so pvaDriver reconnects now; retry until the IOC is up."""
+        """Write cam1:PvName so pvaDriver (re)connects to the bridge now.
+        True if the write went through."""
         payload = list(spec.image_pv.encode()) + [0]
+        try:
+            (pv,) = self.ctx.get_pvs(spec.cam_prefix + "PvName", timeout=2.0)
+            pv.wait_for_connection(timeout=5.0)
+            pv.write(payload, wait=True, timeout=5.0)
+        except Exception:
+            return False
+        log.info("%s: %sPvName = %s", spec.name, spec.cam_prefix, spec.image_pv)
+        return True
+
+    def _supervise(self, cam):
+        """Write PvName on start (retrying until the IOC is up), then again
+        whenever pvaDriver stays disconnected."""
         while not self.stop_event.is_set():
-            try:
-                (pv,) = self.ctx.get_pvs(spec.cam_prefix + "PvName", timeout=2.0)
-                pv.wait_for_connection(timeout=5.0)
-                pv.write(payload, wait=True, timeout=5.0)
-                log.info("%s: %sPvName = %s", spec.name, spec.cam_prefix, spec.image_pv)
+            if self._announce(cam.spec):
+                break
+            if self.stop_event.wait(2.0):
                 return
-            except Exception:
-                if self.stop_event.wait(2.0):
-                    return
+        last = time.monotonic()
+        down_since = None
+        while not self.stop_event.wait(1.0):
+            if cam.connected() is False:
+                now = time.monotonic()
+                down_since = down_since or now
+                if now - down_since >= self.DOWN_GRACE_S and now - last >= self.REANNOUNCE_S:
+                    if self._announce(cam.spec):
+                        last = now
+            else:
+                down_since = None
 
     def stop(self):
         self.stop_event.set()
