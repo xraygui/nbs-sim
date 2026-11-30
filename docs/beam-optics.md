@@ -113,6 +113,8 @@ This first trial ran before the split, with the optics still inside the map IOC 
 - i0 normalised to ring current followed the clipping (0.248 -> 0.121 -> 0.251).
 - CPU of the map IOC plus the xrt worker, in the container: 4.7% of a core idle, 21.3% during a 30 s M1 pitch scan (278 moves).
 
+**After the split (2026-11-30)**, with optics-ioc and map-ioc as separate pods, the results were the same. M1 at +0.10 mrad gave `NBS_OPTICS:m3:Transmission` 0.480, the map's `m3:Transmission` 0.480 (through the overlay), and sample flux and i0 at 0.49 of baseline. The map-ioc container has no xrt.
+
 ## Decisions
 
 Deviations from the plan, and choices it left open:
