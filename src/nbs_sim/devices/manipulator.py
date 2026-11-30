@@ -96,9 +96,11 @@ class ManipulatorBase(PVGroup):
         value="", dtype=ChannelType.STRING, read_only=True, name="Sim:SampleID",
         doc="Id of the sample in the beam (the largest share), or empty",
     )
+    # A char array, not reported as a string: a DBR_STRING would cut the JSON
+    # at 40 characters.
     fractions = pvproperty(
         value="{}", dtype=ChannelType.CHAR, max_length=2048, read_only=True,
-        name="Sim:Fractions", report_as_string=True,
+        name="Sim:Fractions",
         doc="JSON: fraction of the beam on each sample and the bar (from the "
             "optics ray bundle; {} without it)",
     )
