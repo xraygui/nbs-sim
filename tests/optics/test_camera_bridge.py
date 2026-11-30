@@ -64,12 +64,12 @@ def fake():
 @pytest.fixture
 def pvs(ca, fake):
     names = ["Acquire_RBV", "AcquireTime_RBV", "AcquirePeriod_RBV", "ImageMode_RBV",
-             "NumImages_RBV", "PvConnection_RBV"]
-    got = ca.get_pvs(*[f"TCAM:cam1:{n}" for n in names], "TCAM:In-Sts", "TCAM:PvNamePuts",
-                     timeout=10)
+             "NumImages_RBV", "PvConnection_RBV", "AcquirePuts_"]
+    got = ca.get_pvs(*[f"TCAM:cam1:{n}" for n in names if not n.endswith("_")],
+                     "TCAM:AcquirePuts", "TCAM:In-Sts", "TCAM:PvNamePuts", timeout=10)
     for pv in got:
         pv.wait_for_connection(timeout=60)
-    return dict(zip(names + ["In-Sts", "PvNamePuts"], got))
+    return dict(zip([n for n in names if not n.endswith("_")] + ["AcquirePuts", "In-Sts", "PvNamePuts"], got))
 
 
 def run_bridge(s):
@@ -301,5 +301,27 @@ def test_fresh_frame_before_pvname(pvs, pva, ca):
         assert wait_for(lambda: frames.count() >= 1, timeout=5)
         latest = frames.since(0)[-1][1]
         assert centroid_col(latest) == pytest.approx(319.5 + 20, abs=1.0)
+    finally:
+        bridge.stop()
+
+
+def test_flush_after_connect(pvs):
+    # The first Acquire after a connect gets the value from connect time at
+    # once (live: mesh_cam's first shot showed the ladder's old position), so
+    # the bridge spends it on one throwaway acquisition while idle in Single
+    bridge = run_bridge(spec())
+    try:
+        assert wait_for(lambda: pvs["AcquirePuts"].read().data[0] >= 1, timeout=15)
+    finally:
+        bridge.stop()
+
+
+def test_no_flush_unless_idle_single(pvs):
+    pvs["ImageMode_RBV"].write([2], wait=True)  # Continuous: leave it alone
+    bridge = run_bridge(spec())
+    try:
+        assert wait_for(lambda: pvs["PvNamePuts"].read().data[0] >= 1, timeout=15)
+        time.sleep(3)
+        assert pvs["AcquirePuts"].read().data[0] == 0
     finally:
         bridge.stop()

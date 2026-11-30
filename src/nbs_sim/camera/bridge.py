@@ -27,7 +27,11 @@ start (retrying until the IOC is up) and again whenever
 pvaDriver hands its first Acquire after a (re)connect the value queued when
 its monitor connected, at once. So the served value starts as a dark frame,
 and before each ``PvName`` write (which makes pvaDriver connect) the bridge
-posts a fresh render, waiting briefly for the camera's inputs first.
+posts a fresh render, waiting briefly for the camera's inputs first. Once
+pvaDriver is connected, and only if the camera is idle in Single mode, the
+bridge spends that stale delivery on one throwaway acquisition (it writes
+``cam1:Acquire``), so every later Acquire waits for a properly exposed
+frame.
 
 Config: a TOML file of ``[[camera]]`` tables whose keys are
 ``render.CameraSpec`` fields.
@@ -292,6 +296,7 @@ class CameraBridge:
 
     DOWN_GRACE_S = 3.0      # PvConnection Down this long: write PvName again
     REANNOUNCE_S = 10.0     # at most this often
+    CONNECT_WAIT_S = 10.0   # wait this long for pvaDriver to connect before flushing
     INPUTS_WAIT_S = 5.0     # wait this long for a camera's inputs before its first PvName
 
     def _announce(self, spec):
@@ -307,6 +312,24 @@ class CameraBridge:
         log.info("%s: %sPvName = %s", spec.name, spec.cam_prefix, spec.image_pv)
         return True
 
+    def _flush(self, cam):
+        """After a connect, pvaDriver's first Acquire gets the value from
+        connect time at once: spend it on a throwaway acquisition, if the
+        camera is idle in Single mode (otherwise leave the camera alone)."""
+        end = time.monotonic() + self.CONNECT_WAIT_S
+        while cam.connected() is not True:
+            if time.monotonic() > end or self.stop_event.wait(0.2):
+                return
+        if cam.acquiring() or int(cam._cam("ImageMode_RBV", -1)) != SINGLE:
+            return
+        try:
+            (pv,) = self.ctx.get_pvs(cam.spec.cam_prefix + "Acquire", timeout=2.0)
+            pv.wait_for_connection(timeout=5.0)
+            pv.write([1], wait=False)
+            log.info("%s: flushed the connect-time frame", cam.spec.name)
+        except Exception:
+            log.warning("%s: could not flush the connect-time frame", cam.spec.name)
+
     def _supervise(self, cam):
         """Write PvName on start (retrying until the IOC is up), then again
         whenever pvaDriver stays disconnected."""
@@ -319,6 +342,7 @@ class CameraBridge:
         while not self.stop_event.is_set():
             cam._post_current()
             if self._announce(cam.spec):
+                self._flush(cam)
                 break
             if self.stop_event.wait(2.0):
                 return
@@ -332,6 +356,7 @@ class CameraBridge:
                     cam._post_current()
                     if self._announce(cam.spec):
                         last = now
+                        self._flush(cam)
             else:
                 down_since = None
 

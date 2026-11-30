@@ -24,6 +24,14 @@ class FakeCam(PVGroup):
                          name="cam1:PvName")
     pv_name_puts = pvproperty(value=0, dtype=int, name="PvNamePuts")
     pv_connection = pvproperty(value=1, dtype=int, name="cam1:PvConnection_RBV")
+    # Writes to Acquire are only counted (Acquire_RBV is driven by the tests)
+    acquire = pvproperty(value=0, dtype=int, name="cam1:Acquire")
+    acquire_puts = pvproperty(value=0, dtype=int, name="AcquirePuts")
+
+    @acquire.putter
+    async def acquire(self, instance, value):
+        await self.acquire_puts.write(self.acquire_puts.value + 1)
+        return value
     rays = pvproperty(value=flat_rays(), dtype=float, max_length=5 * 4000, name="Rays")
     in_sts = pvproperty(value=1, dtype=int, name="In-Sts")
     path_clear = pvproperty(value=1, dtype=int, name="PathClear")
