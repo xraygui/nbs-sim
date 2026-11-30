@@ -214,6 +214,18 @@ The IOC tests use CA ports 28064/28065 on loopback.
 - **Multimesh ladder.** `nbs-sim-refspectra OUTDIR` writes the ladder table (ucal's positions; mesh 0.8, blank 1, photodiode and phosphor 0) and synthetic spectra. `RayMultiMesh(reference_file=..., beam_rays=...)` traces a marker's rays onto it: `transmission` for the overlay, `Sim:Overlap/SampleID/Fractions`, and `Phosphor:Rays` (phosphor frame) for the camera. The sim beamline's `ref` reads `Beamline.reference_yield` (photodiode: flat flux); without a ray-traced ladder it keeps `all_ref`. The ladder moves along beam y: a ray at beam y lands at `motor + y`.
 - **Tests.** `tests/sim/test_refspectra.py`, `test_ladder.py`, `test_multimesh_rays.py`, `test_camera_render.py`; `tests/optics/test_screen_ioc.py`, `test_camera_bridge.py` (fake cam IOC, PVA on 28075/28076). The container-level test is claude-pods `tests/test_camera_pod.py` (opt-in, podman).
 
+### Live trial (claude-pods, 2026-11-30)
+
+`--dev` pods: sim, map-ioc, optics-ioc, cameras (`cam-fs1`, `cam-mesh`), camera-bridge, queueserver. Checks:
+
+- fs1 in: `NBS_MAP:es_chamber:Reason` = `fs1 blocked: NBS_SIM:fs1:In-Sts = 1`, i0 0; out: Reason empty, fs1_cam dark (exactly the dark level).
+- M1 pitch +0.01 mrad: fs1_cam Stats centroid moved 2.51 px for 2.50 px predicted (optics CenX / 0.04 mm). Needed a Stats `CentroidThreshold` above the dark level and a wider fs1 view (the beam has sigma ~3.5 mm at fs1).
+- Ladder on TiN: transmission 0.800, i0 0.81 of the blank value. On the phosphor: transmission 0, Reason `multimesh blocked`, i0 0, mesh_cam spot FWHM 1.04 x 0.96 mm (the ~1 mm waist).
+- `n_xas` moved the ladder to TiN (`reference_sample` N) and ref/i0's N K max slope read 399.45 eV (KB 399.4) at the live 1.42 eV mono resolution, after moving the synthetic white lines 3 eV above the step (first run read 399.65).
+- PVA discovery between pods works by broadcast; the queueserver profile loads with the cameras and the ladder.
+- Found and fixed live: the fs1 sim Screen's prefix; pvaDriver's first Acquire after a connect returns the connect-time value (the bridge posts a fresh frame before PvName and flushes once when idle in Single mode); a dark, not zero, initial frame.
+- Not exercised live: a scan suspending on the phosphor (the map side was checked), and HDF5 through the queueserver (covered by claude-pods `tests/test_camera_pod.py` against the same container).
+
 ## Not done yet
 
 These are plan Steps C (rest), E and F:
