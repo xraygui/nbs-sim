@@ -92,19 +92,35 @@ class FMBHexapodMirror(PVGroup):
 
     def __init__(self, prefix, *, parent=None, **kwargs):
         super().__init__(prefix, parent=parent)
+        self._busy_task = None
 
     @move_cmd.putter
     async def move_cmd(self, instance, value):
         """Process a move command by moving all axes."""
         if value == 1:
+            # A previous move's waiter must not clear BUSY_STS for this one:
+            # stop it before the new motions cancel the old ones
+            if self._busy_task is not None and not self._busy_task.done():
+                self._busy_task.cancel()
+                try:
+                    await self._busy_task
+                except asyncio.CancelledError:
+                    pass
             await self.busy.write(1)
-            # Start all moves
+            # start_motion returns each axis's move task: BUSY_STS stays 1
+            # until they all land (sst_base's axes are done on BUSY_STS 0).
+            # Wait in the background, so the MOVE_CMD put returns at once.
             axes = [self.x, self.y, self.z, self.roll, self.pitch, self.yaw]
-            tasks = [axis.start_motion() for axis in axes]
-            # Wait for all moves to complete
-            await asyncio.gather(*tasks)
-            await self.busy.write(0)
+            moves = [await axis.start_motion() for axis in axes]
+            self._busy_task = asyncio.ensure_future(self._clear_busy_after(moves))
         return value
+
+    async def _clear_busy_after(self, moves):
+        try:
+            await asyncio.gather(*moves, return_exceptions=True)
+        except asyncio.CancelledError:
+            return  # a newer move owns BUSY_STS now
+        await self.busy.write(0)
 
     @stop_cmd.putter
     async def stop_cmd(self, instance, value):

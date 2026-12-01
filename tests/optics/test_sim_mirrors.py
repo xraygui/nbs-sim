@@ -1,5 +1,7 @@
 """Sim hexapod mirror axes: float positions with units, and moves that land."""
 
+import time
+
 import pytest
 from optics_ca import HERE, spawn, wait_for
 
@@ -71,3 +73,46 @@ def test_fmb_axis_waits_for_move_cmd(mirror_ioc, ca):
 
     time.sleep(1.0)
     assert mon.read(timeout=1).data[0] == 0.0
+
+
+def test_fmb_busy_until_the_move_lands(mirror_ioc, ca):
+    # sst_base's FMB mirror axes are done when BUSY_STS is 0: it must stay 1
+    # until the axes arrive (found live: scans read the camera mid-move)
+    sp, mon, move, busy = ca.get_pvs(f"{M1}-Ax:P}}Mtr_POS_SP", f"{M1}-Ax:P}}Mtr_MON",
+                                     f"{M1}}}MOVE_CMD.PROC", f"{M1}}}BUSY_STS", timeout=5)
+    assert wait_for(lambda: mon.read(timeout=1).data[0] == 0.0)
+    sp.write([0.8], wait=True, timeout=3)
+    move.write([1], wait=False)
+    assert wait_for(lambda: busy.read(timeout=1).data[0] == 1, timeout=2)
+    seen = []
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        b, m = busy.read(timeout=1).data[0], mon.read(timeout=1).data[0]
+        seen.append((b, m))
+        if b == 0:
+            break
+        time.sleep(0.02)
+    assert seen[-1][0] == 0
+    assert seen[-1][1] == pytest.approx(0.8)  # not done before it arrived
+    assert any(b == 1 and abs(m - 0.8) > 0.1 for b, m in seen)  # busy while moving
+
+
+def test_fmb_busy_survives_a_new_move_mid_move(mirror_ioc, ca):
+    # A second MOVE_CMD while moving: the first move's completion must not
+    # clear BUSY_STS for the second
+    sp, mon, move, busy = ca.get_pvs(f"{M1}-Ax:P}}Mtr_POS_SP", f"{M1}-Ax:P}}Mtr_MON",
+                                     f"{M1}}}MOVE_CMD.PROC", f"{M1}}}BUSY_STS", timeout=5)
+    assert wait_for(lambda: mon.read(timeout=1).data[0] == 0.0)
+    sp.write([0.5], wait=True, timeout=3)
+    move.write([1], wait=False)
+    assert wait_for(lambda: busy.read(timeout=1).data[0] == 1, timeout=2)
+    time.sleep(0.15)
+    sp.write([-0.6], wait=True, timeout=3)
+    move.write([1], wait=False)
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        b, m = busy.read(timeout=1).data[0], mon.read(timeout=1).data[0]
+        if b == 0:
+            break
+        time.sleep(0.02)
+    assert m == pytest.approx(-0.6)
