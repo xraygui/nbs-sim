@@ -63,3 +63,26 @@ def test_bad_backend_and_input():
         parse_layout({"optics": {"backend": "magic"}, "source": SOURCE}, CHAIN)
     with pytest.raises(LayoutError, match="either pv or value"):
         layout([{"name": "s", "node": "a", "type": "slit", "s": 1, "top": {"scale": 1}}])
+
+
+def test_overlay_bypasses():
+    import copy
+
+    from nbs_sim.beam_map.mapfile import parse_overlay
+    from nbs_sim.optics.layout import overlay_bypasses
+
+    lay = layout([{"name": "p", "node": "a", "type": "marker", "s": 1},
+                  {"name": "q", "node": "b", "type": "marker", "s": 2}])
+    bmap = copy.deepcopy(CHAIN)
+    assert overlay_bypasses(lay, bmap) == []  # no overlay
+    parse_overlay(bmap, {"nodes": {
+        "a": {"transmission": [{"pv": "NBS_OPTICS:a:Transmission"},
+                               {"pv": "NBS_SIM:x:transmission"}]},
+        "b": {"transmission": {"value": 0.5}},
+        "side": {"transmission": {"pv": "NBS_SIM:y"}},
+    }})
+    msgs = overlay_bypasses(lay, bmap)
+    assert len(msgs) == 2
+    assert "a" in msgs[0] and "NBS_SIM:x:transmission" in msgs[0]
+    assert msgs[1].startswith("b")
+    assert overlay_bypasses(lay, bmap, prefix="NBS_SIM:")[0].startswith("a")

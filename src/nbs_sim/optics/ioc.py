@@ -38,9 +38,10 @@ from caproto import ChannelType
 from caproto.asyncio.client import Context
 from caproto.server import run
 
-from ..beam_map.mapfile import MapError, is_string_key, key_pv, load_map, string_key
+from ..beam_map.mapfile import (MapError, default_overlay, is_string_key, key_pv,
+                                load_map, string_key)
 from ..channels import ReadOnlyDouble, ReadOnlyEnum, ReadOnlyInteger, ReadOnlyString
-from .layout import default_layout, load_layout
+from .layout import default_layout, load_layout, overlay_bypasses
 from .runner import OpticsRunner
 
 log = logging.getLogger(__name__)
@@ -216,6 +217,20 @@ class OpticsIOC:
         self.dirty = True
 
 
+def warn_overlay_bypasses(layout, map_path, prefix=None):
+    """Log overlay transmissions (beside the map) that bypass the optics."""
+    overlay = default_overlay(map_path)
+    if overlay is None:
+        return
+    try:
+        bmap = load_map(map_path, overlay)
+    except MapError as e:
+        log.warning("Not checking the sim overlay: %s", e)
+        return
+    for msg in overlay_bypasses(layout, bmap, prefix):
+        log.warning("%s: %s", overlay, msg)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Beam optics IOC (sim only)")
     parser.add_argument("--map", required=True, help="Beam map file (for validation)")
@@ -236,6 +251,7 @@ def main(argv=None):
     except MapError as e:
         parser.error(str(e))
     log.info("Beam optics from %s (%s backend)", path, layout.backend)
+    warn_overlay_bypasses(layout, args.map, args.prefix)
     ioc = OpticsIOC(layout, prefix=args.prefix)
     try:
         run(ioc.pvdb, interfaces=args.interfaces, log_pv_names=args.list_pvs,

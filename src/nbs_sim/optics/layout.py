@@ -396,6 +396,33 @@ def validate(layout, bmap):
         prev = e.node
 
 
+def overlay_bypasses(layout, bmap, prefix=None):
+    """Overlay transmissions that bypass the optics trace.
+
+    On a node with optics elements, the sim overlay should list only the
+    optics IOC's ``<prefix><node>:Transmission``: anything else (a sim PV or
+    a fixed value) dims the map's flux but not the rays, so cameras miss it.
+    Make it an ``attenuator`` element instead. Returns one message per such
+    input; empty without an overlay.
+    """
+    physics = getattr(bmap, "physics", None)
+    if physics is None:
+        return []
+    prefix = layout.prefix if prefix is None else prefix
+    out = []
+    for node in layout.nodes():
+        for inp in physics.transmission.get(node, ()):
+            if inp.pv is None:
+                what = f"a fixed value {inp.value}"
+            elif not inp.pv.startswith(prefix):
+                what = inp.pv
+            else:
+                continue
+            out.append(f"{node}: overlay transmission {what} bypasses the optics "
+                       "(cameras won't see it); make it an attenuator element")
+    return out
+
+
 def load_layout(path, bmap=None):
     with open(path, "rb") as f:
         data = tomllib.load(f)
