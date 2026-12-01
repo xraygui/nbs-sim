@@ -92,3 +92,23 @@ def test_overlay_bypasses():
     assert "a" in msgs[0] and "NBS_SIM:x:transmission" in msgs[0]
     assert msgs[1].startswith("b")
     assert overlay_bypasses(lay, bmap, prefix="NBS_SIM:")[0].startswith("a")
+
+
+def test_ioc_dirty_only_on_change():
+    """A sim PV rewritten with the same value (RayMultiMesh's 0.2 s scan)
+    must not trigger a re-compute."""
+    from types import SimpleNamespace
+
+    from nbs_sim.optics.ioc import OpticsIOC
+
+    ioc = OpticsIOC(layout([{"name": "t", "node": "a", "type": "attenuator", "s": 1,
+                             "transmission": {"pv": "T"}}]))
+    ev = lambda v: SimpleNamespace(data=[v])  # noqa: E731
+    for data, dirty in [(ev(0.5), True), (ev(0.5), False), (ev(0.8), True),
+                        (ev(float("nan")), True), (ev(float("nan")), False),
+                        ("disconnected", True), ("disconnected", False),
+                        (ev(0.8), True)]:
+        ioc.dirty = False
+        ioc.handle("T", data)
+        assert ioc.dirty is dirty, (data, dirty)
+    ioc.runner.close()

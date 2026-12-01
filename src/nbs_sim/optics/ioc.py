@@ -203,7 +203,9 @@ class OpticsIOC:
 
     def handle(self, name, data):
         """Store one input update (an event with ``.data``, or
-        "disconnected") and mark the beam dirty. Never raises."""
+        "disconnected") and mark the beam dirty if the value changed (sim
+        devices rewrite unchanged values on every scan). Never raises."""
+        old = self.values.get(name)
         try:
             if isinstance(data, str):
                 self.values[name] = None
@@ -214,7 +216,10 @@ class OpticsIOC:
                 self.values[name] = float(data.data[0])
         except (IndexError, TypeError, ValueError):
             self.values[name] = None
-        self.dirty = True
+        new = self.values[name]
+        nan_both = isinstance(new, float) and isinstance(old, float) and new != new and old != old
+        if not (new == old or nan_both):
+            self.dirty = True
 
 
 def warn_overlay_bypasses(layout, map_path, prefix=None):

@@ -20,10 +20,8 @@ The beam map IOC picks up the geometric clipping only through its sim overlay, w
 transmission = { pv = "NBS_OPTICS:m3:Transmission" }
 
 [nodes.mono]
-transmission = [
-    { pv = "NBS_SIM:eslit:transmission" },
-    { pv = "NBS_OPTICS:mono:Transmission" },
-]
+# includes the exit slit's ramp: an attenuator element in the layout
+transmission = { pv = "NBS_OPTICS:mono:Transmission" }
 ```
 
 Without the optics IOC these PVs are disconnected, which sim mode ignores. Outside sim mode the map IOC reads no overlay at all, so real operations neither run nor see any optics.

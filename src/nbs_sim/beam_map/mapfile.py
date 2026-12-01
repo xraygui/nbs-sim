@@ -40,13 +40,16 @@ can never change what the map's status PVs say::
 
 An input is a table with either ``pv`` (and an optional ``scale`` it is
 multiplied by) or a fixed ``value``. A bare number is short for ``value``.
-A node's ``transmission`` can also be a list of inputs, which multiply, for
-example an exit slit's ramp and the optics IOC's geometric clipping::
+A node's ``transmission`` can also be a list of inputs, which multiply::
 
     transmission = [
-        { pv = "NBS_SIM:eslit:transmission" },
-        { pv = "NBS_OPTICS:mono:Transmission" },
+        { pv = "NBS_SIM:filter:transmission" },
+        { pv = "NBS_SIM:mesh:transmission" },
     ]
+
+With an optics layout, transmissions on nodes that have optics elements go
+through the optics instead (``attenuator`` elements), and the overlay lists
+only ``NBS_OPTICS:<node>:Transmission`` there, so the rays carry them too.
 """
 
 import operator
