@@ -15,10 +15,8 @@ transmission = { pv = "NBS_OPTICS:m1:Transmission" }
 transmission = { pv = "NBS_OPTICS:m3:Transmission" }
 
 [nodes.mono]
-# The exit slit's linear ramp and the mono aperture's clipping multiply.
-transmission = [
-    { pv = "NBS_SIM:eslit:transmission" },
-    { pv = "NBS_OPTICS:mono:Transmission" },
-]
+# The mono aperture's clipping and the exit slit's ramp (an attenuator element
+# in the layout, so the rays carry it too).
+transmission = { pv = "NBS_OPTICS:mono:Transmission" }
 energy = { pv = "XF:07ID1-OP{Mono:PGM1-Ax::ENERGY_MON" }
 bandwidth = { pv = "NBS_SIM:eslit:Resolution" }

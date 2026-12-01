@@ -64,6 +64,13 @@ half_x_mm = 15.0
 half_y_mm = 5.0
 
 [[element]]
+name = "eslit"             # exit slit: its gap ramp (sim ExitSlit) as a uniform
+node = "mono"              # factor, so cameras downstream see it
+type = "attenuator"
+s = 41.9
+transmission = { pv = "NBS_SIM:eslit:transmission" }
+
+[[element]]
 name = "m3"
 node = "m3"
 type = "mirror"

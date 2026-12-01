@@ -7,11 +7,17 @@ from nbs_sim.optics.layout import LayoutError, default_layout, load_layout, pars
 def test_example_layout_loads():
     lay = load_layout(str(EXAMPLE / "beam_optics.sim.toml"), example_map())
     assert [e.name for e in lay.elements] == [
-        "fe_slits", "m1", "fs1", "mono_aperture", "m3", "fs_es", "sample"]
+        "fe_slits", "m1", "fs1", "mono_aperture", "eslit", "m3", "fs_es", "sample"]
     assert lay.nodes() == ["fe_slits", "m1", "fs1", "mono", "m3", "fs_es", "es_chamber"]
     assert "XF:07IDA-OP{Mir:M1-Ax:P}Mtr_MON" in lay.input_pvs()
     assert "NBS_SIM:fs1:In-Sts" in lay.input_pvs()
     assert lay.backend == "linear" and not lay.use_process()
+    # every overlay transmission on an optics node comes from the optics IOC
+    from nbs_sim.beam_map.mapfile import default_overlay, load_map
+    from nbs_sim.optics.layout import overlay_bypasses
+
+    m = str(EXAMPLE / "beam_map.toml")
+    assert overlay_bypasses(lay, load_map(m, default_overlay(m))) == []
 
 
 def test_default_layout_beside_map(tmp_path):
