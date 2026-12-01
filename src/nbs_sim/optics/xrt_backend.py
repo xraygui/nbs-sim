@@ -12,7 +12,9 @@ mirrors in either plane and on either side need no global yaw bookkeeping.
 xrt traces the source (``GeometricSource`` sized as the linear model's) and
 the mirrors (``OE``, or ``ToroidMirror`` when a focal length is set; no
 material, so reflectivity 1). Slits, apertures, screens and markers are exact
-plane crossings of straight rays, done here.
+plane crossings of straight rays, done here. An attenuator is a crossing too;
+its transmission is a uniform factor carried with the rays (not a mask), so a
+change re-traces only from it.
 
 Each element's outgoing rays are cached. A call re-traces from the first
 element whose resolved inputs changed (from the source if the energy did).
@@ -87,7 +89,7 @@ class XrtBackend:
             seg_s = el.s
         self._sstate = None
         self._states = [None] * len(layout.elements)
-        self._rays = [None] * len(layout.elements)  # (pos, dir, alive) after el
+        self._rays = [None] * len(layout.elements)  # (pos, dir, alive, factor) after el
         self._obs = [None] * len(layout.elements)
         self._source = None
 
@@ -109,7 +111,7 @@ class XrtBackend:
         self._total = float(self._w0.sum())
         pos = np.vstack([beam.x, beam.y, beam.z]).astype(float)
         drc = np.vstack([beam.a, beam.b, beam.c]).astype(float)
-        self._source = (pos, drc, np.ones(self.n, dtype=bool))
+        self._source = (pos, drc, np.ones(self.n, dtype=bool), 1.0)
 
     # ---- tracing --------------------------------------------------------
     def compute(self, sstate, states):
@@ -133,8 +135,8 @@ class XrtBackend:
 
     def _trace(self, i, st, rays):
         el = self.layout.elements[i]
-        pos, drc, alive = rays
-        w_in = float(self._w0[alive].sum())
+        pos, drc, alive, factor = rays
+        w_in = factor * float(self._w0[alive].sum())
         if el.type == "mirror":
             pos, drc, alive = self._reflect(el, st, pos, drc, alive)
             plane_y = 0.0  # the mirror centre in the new segment frame
@@ -152,12 +154,14 @@ class XrtBackend:
                     alive = alive & (np.abs(x) <= hx) & (np.abs(y) <= hy)
                 else:
                     alive = alive & ((x / hx) ** 2 + (y / hy) ** 2 <= 1)
+            elif el.type == "attenuator":
+                factor = factor * st[0]
         t = (plane_y - pos[1]) / drc[1]
         xp = pos[0] + drc[0] * t
         yp = pos[2] + drc[2] * t
-        w = np.where(alive, self._w0, 0.0)
+        w = np.where(alive, self._w0 * factor, 0.0)
         self._obs[i] = (w_in, xp, drc[0] / drc[1] * 1e3, yp, drc[2] / drc[1] * 1e3, w)
-        return pos, drc, alive
+        return pos, drc, alive, factor
 
     def _reflect(self, el, st, pos, drc, alive):
         dpitch, d, rho, fx, fy = st

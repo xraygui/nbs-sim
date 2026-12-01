@@ -43,6 +43,9 @@ def test_live_input_sign_scale_nominal_default():
     ([{"name": "m", "node": "a", "type": "mirror", "s": 1, "theta_mrad": 5,
        "plane": "z"}], "plane"),
     ([{"name": "m", "node": "a", "type": "mirror", "s": 1}], "theta_mrad"),
+    ([{"name": "t", "node": "a", "type": "attenuator", "s": 1}], "needs transmission"),
+    ([{"name": "t", "node": "a", "type": "attenuator", "s": 1,
+       "transmission": 0.5, "half_x_mm": 1}], "unknown key"),
     # 'side' branches off b; 'c' is not downstream of it
     ([{"name": "p", "node": "side", "type": "marker", "s": 1},
       {"name": "q", "node": "c", "type": "marker", "s": 2}], "downstream"),

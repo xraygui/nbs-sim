@@ -1,6 +1,7 @@
 """
 Linear macro-particle backend: (x, x', y, y') per particle, mm and mrad,
-through drifts, flat-mirror maps, thin lenses and hard apertures.
+through drifts, flat-mirror maps, thin lenses, hard apertures and uniform
+attenuators.
 
 Frame and signs (docs/beam-optics.md, "Conventions"): z downstream, y up, x
 outboard. A mirror deflects in ``plane`` toward ``side`` (+1: toward +u) by
@@ -56,6 +57,8 @@ class LinearBackend:
             elif el.type == "slit":
                 top, bottom, inboard, outboard = st
                 w = w * ((y <= top) & (y >= bottom) & (x >= inboard) & (x <= outboard))
+            elif el.type == "attenuator":
+                w = w * st[0]
             elif el.type == "aperture":
                 hx, hy = el.half_x_mm, el.half_y_mm
                 if el.shape == "rect":

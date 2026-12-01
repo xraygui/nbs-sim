@@ -106,3 +106,28 @@ def test_example_layout_xrt_vs_linear():
     # xrt's toroid has aberrations; the thin lens doesn't
     assert b.nodes["es_chamber"].sig_x > a.nodes["es_chamber"].sig_x
     assert np.isfinite(b.nodes["es_chamber"].sig_y)
+
+
+def att(s=12.0, node="b"):
+    return {"name": "att", "node": node, "type": "attenuator", "s": s,
+            "transmission": pv("A")}
+
+
+def test_attenuator_matches_linear():
+    els = [mirror(), att(), marker(s=15.0) | {"node": "c", "rays": True}]
+    lin, xrt = both(els)
+    for v in ({"A": 0.3}, {"A": 0.0}, {"A": 1.0}):
+        rl, rx = lin.compute(v), xrt.compute(v)
+        assert rl.transmission["b"] == pytest.approx(rx.transmission["b"])
+        assert rl.nodes["c"].weight == pytest.approx(rx.nodes["c"].weight, abs=0.02)
+        assert rx.rays["k"][4].sum() == pytest.approx(rx.nodes["c"].weight)
+
+
+def test_attenuator_incremental():
+    els = [mirror(), att(), marker(s=15.0) | {"node": "c"}]
+    e = engine(els, "xrt", 2000)
+    for v in ({}, {"A": 0.5}, {"A": 0.5, "P": 0.05}, {"A": 1.0, "P": 0.05}):
+        inc = e.compute(v)
+        fresh = engine(els, "xrt", 2000).compute(v)
+        assert inc.nodes == fresh.nodes, v
+        assert inc.transmission == fresh.transmission, v

@@ -153,3 +153,70 @@ def test_speed_ten_elements():
     for _ in range(10):
         e.compute({"P": 0.01})
     assert (time.perf_counter() - t0) / 10 < 0.02  # plan target 5 ms; loose for CI
+
+
+# ---- attenuators ----------------------------------------------------------
+
+
+def att(s=10.0, node="a", name="att", **kw):
+    return {"name": name, "node": node, "type": "attenuator", "s": s,
+            "transmission": pv("T"), **kw}
+
+
+def ray_marker(s=15.0, node="b"):
+    return {"name": "k", "node": node, "type": "marker", "s": s, "rays": True}
+
+
+def test_attenuator_scales_weight_downstream():
+    e = engine([att(), ray_marker()])
+    full, res = e.compute({"T": 1.0}), e.compute({"T": 0.25})
+    assert res.transmission["a"] == pytest.approx(0.25)
+    assert res.transmission["b"] == pytest.approx(1.0)
+    assert res.nodes["b"].weight == pytest.approx(0.25)
+    assert res.rays["k"][4].sum() == pytest.approx(0.25)
+    assert res.nodes["b"].sig_x == pytest.approx(full.nodes["b"].sig_x)
+    assert res.nodes["b"].sig_y == pytest.approx(full.nodes["b"].sig_y)
+
+
+@pytest.mark.parametrize("values", [{"T": 1.0}, {}])
+def test_attenuator_identity_is_bit_identical(values):
+    plain = engine([{"name": "att", "node": "a", "type": "marker", "s": 10.0},
+                    ray_marker()]).compute({})
+    res = engine([att(), ray_marker()]).compute(values)
+    assert res.nodes == plain.nodes
+    assert res.transmission == plain.transmission
+    assert np.array_equal(res.rays["k"], plain.rays["k"])
+
+
+@pytest.mark.parametrize("value, expected", [
+    (1.7, 1.0), (-1.0, 0.0), (float("nan"), 1.0), (None, 1.0)])
+def test_attenuator_clips_and_defaults(value, expected):
+    values = {} if value is None else {"T": value}
+    res = engine([att(), ray_marker()]).compute(values)
+    assert res.transmission["a"] == pytest.approx(expected)
+
+
+def test_attenuator_default_overrides():
+    res = engine([att(transmission={"pv": "T", "default": 0.3}),
+                  ray_marker()]).compute({})
+    assert res.transmission["a"] == pytest.approx(0.3)
+
+
+def test_attenuator_zero():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = engine([att(), ray_marker()]).compute({"T": 0.0})
+    assert res.transmission["a"] == 0.0
+    assert res.nodes["b"].weight == 0.0
+    assert res.rays["k"].shape == (5, 0)
+
+
+def test_attenuator_shares_node():
+    ap = {"name": "ap", "node": "a", "type": "aperture", "s": 5.0,
+          "half_x_mm": 0.1, "half_y_mm": 100.0}
+    alone = engine([ap, ray_marker()]).compute({}).transmission["a"]
+    both_ = engine([ap, att(), ray_marker()]).compute({"T": 0.5}).transmission["a"]
+    assert 0 < alone < 1
+    assert both_ == pytest.approx(alone * 0.5)

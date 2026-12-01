@@ -108,6 +108,8 @@ def resolve(layout, values):
             states.append((
                 _r(el.top, values, INF), _r(el.bottom, values, -INF),
                 _r(el.inboard, values, -INF), _r(el.outboard, values, INF)))
+        elif el.type == "attenuator":
+            states.append((min(max(_r(el.transmission, values, 1.0), 0.0), 1.0),))
         elif el.type == "screen":
             if el.inserted is None:
                 states.append((True,))

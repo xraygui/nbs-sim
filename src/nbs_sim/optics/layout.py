@@ -26,7 +26,7 @@ its own: each element belongs to a map node, and the map keeps the tree.
     [[element]]
     name = "m1"
     node = "m1"
-    type = "mirror"             # mirror, slit, aperture, screen, marker
+    type = "mirror"             # mirror, slit, aperture, attenuator, screen, marker
     s = 25.0
     plane = "x"
     theta_mrad = 26.0
@@ -56,7 +56,7 @@ from ..beam_map.mapfile import Condition, MapError, parse_condition
 
 BACKENDS = ("linear", "xrt")
 WORKERS = ("auto", "inline", "process")
-TYPES = ("mirror", "slit", "aperture", "screen", "marker")
+TYPES = ("mirror", "slit", "aperture", "attenuator", "screen", "marker")
 
 _OPTICS_KEYS = {"version", "backend", "n_particles", "seed", "update_period_s",
                 "profile_bins", "worker", "prefix"}
@@ -70,6 +70,7 @@ _TYPE_KEYS = {
                "pitch", "translation", "roll", "focal_x_m", "focal_y_m"},
     "slit": {"top", "bottom", "inboard", "outboard"},
     "aperture": {"shape", "half_x_mm", "half_y_mm"},
+    "attenuator": {"transmission"},
     "screen": {"inserted", "extent_mm", "bins", "blur_mm", "rays"},
     "marker": {"rays"},
 }
@@ -137,6 +138,8 @@ class ElementSpec:
     shape: str = "rect"
     half_x_mm: float = math.inf
     half_y_mm: float = math.inf
+    # attenuator: a uniform factor on the ray weights, clipped to [0, 1]
+    transmission: LiveInput | None = None
     # screen
     inserted: Condition | None = None
     extent_mm: tuple = (-10.0, 10.0, -10.0, 10.0)
@@ -147,7 +150,7 @@ class ElementSpec:
 
     def inputs(self):
         names = ("pitch", "translation", "roll", "focal_x_m", "focal_y_m",
-                 "top", "bottom", "inboard", "outboard")
+                 "top", "bottom", "inboard", "outboard", "transmission")
         return [getattr(self, n) for n in names if getattr(self, n) is not None]
 
 
@@ -279,6 +282,10 @@ def _element(spec, where):
         kw.update(shape=shape,
                   half_x_mm=_num(spec.get("half_x_mm", math.inf), w),
                   half_y_mm=_num(spec.get("half_y_mm", math.inf), w))
+    elif typ == "attenuator":
+        if "transmission" not in spec:
+            raise LayoutError(f"{w}: an attenuator needs transmission")
+        kw["transmission"] = parse_input(spec["transmission"], f"{w} transmission")
     if typ in ("screen", "marker") and "rays" in spec:
         if not isinstance(spec["rays"], bool):
             raise LayoutError(f"{w}: rays must be true or false")
