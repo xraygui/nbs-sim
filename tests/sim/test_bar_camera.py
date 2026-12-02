@@ -5,8 +5,8 @@ import time
 import numpy as np
 import pytest
 
-from nbs_sim.beam_on_sample import BeamTarget
-from nbs_sim.camera.bar import BarCameraSpec, BarScene, project, render_bar
+from nbs_sim.beam_on_sample import BeamTarget, Rays, global_matrix
+from nbs_sim.camera.bar import BarCameraSpec, BarScene, project, rasterise, render_bar
 from nbs_sim.samples import SampleMap
 
 # side 1 faces upstream (toward the camera) at r = 90; samples at bar y 15-55
@@ -15,7 +15,8 @@ A, sample_a, 1, 7.25, 15, 17.25, 25, flat.csv, 1.0, 1, 0, a
 B, sample_b, 1, 7.25, 45, 17.25, 55, flat.csv, 1.0, 1, 0, b
 C, sample_c, 2, 7.25, 15, 17.25, 25, flat.csv, 1.0, 1, 0, c
 """
-MOTOR = (0.0, 0.0, 280.0, 90.0)  # sample A near the interaction point
+Y = -12.25  # at r = 90, puts side 1 (the face toward the beam) in the sample plane, as a sample move does
+MOTOR = (0.0, Y, 280.0, 90.0)  # sample A near the beam
 EXPOSURE = 0.5
 
 
@@ -43,8 +44,8 @@ def spec(**kw):
     return BarCameraSpec(**base)
 
 
-def quiet():
-    return spec(shot_noise=False, read_noise=0.0)
+def quiet(**kw):
+    return spec(shot_noise=False, read_noise=0.0, **kw)
 
 
 def bright(frame, s):
@@ -70,7 +71,7 @@ def test_bar_fills_part_of_the_frame(scene):
 
 def test_moving_x_shifts_bar_sideways(scene):
     s = quiet()
-    cols = [centroid(render_bar(scene, (x, 0, 280, 90), s, EXPOSURE), s)[1]
+    cols = [centroid(render_bar(scene, (x, Y, 280, 90), s, EXPOSURE), s)[1]
             for x in (-2.5, -1.25, 0.0, 1.25, 2.5)]
     steps = np.diff(cols)
     assert np.all(steps > 0) or np.all(steps < 0)
@@ -81,7 +82,7 @@ def test_moving_z_shifts_bar_vertically(scene):
     s = quiet()
     # the bar's free end is in view (further on, the bar fills the frame);
     # +z lowers the manipulator, so the bar moves down the image
-    rows = [centroid(render_bar(scene, (0, 0, z, 90), s, EXPOSURE), s)[0]
+    rows = [centroid(render_bar(scene, (0, Y, z, 90), s, EXPOSURE), s)[0]
             for z in (250, 260, 270)]
     assert rows[1] - rows[0] > 5
     assert rows[2] - rows[1] > 5
@@ -89,7 +90,7 @@ def test_moving_z_shifts_bar_vertically(scene):
 
 def test_bar_hangs_down_from_the_top_of_the_image(scene):
     s = quiet()
-    lit = bright(render_bar(scene, (0, 0, 260, 90), s, EXPOSURE), s)
+    lit = bright(render_bar(scene, (0, Y, 260, 90), s, EXPOSURE), s)
     rows = np.nonzero(lit.any(axis=1))[0]
     assert rows.min() == 0               # the bar runs up out of the frame
     assert rows.max() > s.ny / 2         # its free end is below the centre
@@ -99,7 +100,7 @@ def test_bar_hangs_down_from_the_top_of_the_image(scene):
 
 def test_rotation_changes_visible_face(scene):
     s = quiet()
-    f0, f45, f90 = (render_bar(scene, (0, 0, 280, r), s, EXPOSURE) for r in (0, 45, 90))
+    f0, f45, f90 = (render_bar(scene, (0, Y, 280, r), s, EXPOSURE) for r in (0, 45, 90))
     # the square bar looks the same every 90 degrees apart from its samples
     assert (f0 != f90).sum() > 1000
     lit = bright(f0, s) | bright(f45, s)
@@ -110,7 +111,7 @@ def test_samples_brighter_or_darker_than_bar(sample_file, scene):
     s = quiet()
     corners, _ = scene.quads(MOTOR)
     centre = corners[-3].mean(axis=0)  # sample A (quads end with A, B, C)
-    col, row, depth = project(centre[None, :], s)
+    col, row, depth = project(centre[None, :], s, scene.target.frame)
     c, r = int(round(col[0])), int(round(row[0]))
     assert depth[0] > 0 and 0 <= c < s.nx and 0 <= r < s.ny
     bare = BarScene(BeamTarget.bare_bar())
@@ -187,3 +188,30 @@ def test_render_time(scene):
         render_bar(scene, MOTOR, s, EXPOSURE, rng=rng)
         times.append(time.perf_counter() - t0)
     assert np.median(times) < 0.1
+
+
+@pytest.mark.parametrize("misalignment", [None, {"x": 1.5, "y": -1, "angle": 4}])
+@pytest.mark.parametrize("sid", ["A", "B"])
+def test_image_centre_shows_the_sample_in_the_beam(sample_file, sid, misalignment):
+    smap = SampleMap(str(sample_file), misalignment=misalignment)
+    scene = BarScene(BeamTarget.from_sample_map(smap))
+    # put the (ideal) sample's centre on the beam, its face normal to it
+    g = global_matrix(smap.samples[sid]["frame"]) @ np.array([0.0, 0.0, 0.0, 1.0])
+    r = (smap.samples[sid]["grazing"] + 90) % 360
+    c, sn = np.cos(np.radians(r)), np.sin(np.radians(r))
+    motor = (c * g[0] - sn * g[1], sn * g[0] + c * g[1], g[2], r)
+    which, _ = scene.target.trace(Rays.gaussian(n=1, sig_x=0, sig_y=0), motor)
+    assert which[0] == scene.target.ids.index(sid) + 1  # the beam is on it
+    _, index = rasterise(scene, motor, quiet())
+    rc, cc = (index.shape[0] - 1) // 2, (index.shape[1] - 1) // 2
+    centre = index[rc - 2:rc + 4, cc - 2:cc + 4]  # +-2 px about (239.5, 319.5)
+    assert np.all(centre == 6 + scene.target.ids.index(sid))  # quads: 6 bar faces, then samples
+
+
+def test_aim_follows_the_face_when_the_rotation_axis_is_on_the_beam(scene):
+    # at motor y = 0 the face toward the beam is 12.25 mm upstream of the origin
+    motor = (0.0, 0.0, 269.0, 90.0)  # A's centre on the beam axis, the bar axis on the beam
+    which, _ = scene.target.trace(Rays.gaussian(n=1, sig_x=0, sig_y=0), motor)
+    assert which[0] == 1  # sample A
+    _, index = rasterise(scene, motor, quiet(aim_mm=(0.0, -12.25, 0.0)))
+    assert np.all(index[237:243, 317:323] == 6)

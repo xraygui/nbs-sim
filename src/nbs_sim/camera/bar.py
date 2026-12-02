@@ -1,19 +1,23 @@
 """
 Render a sample camera's view of the sample bar.
 
-The camera is fixed to the chamber and aimed at the interaction point, the
-point where the beam axis (beam x = y = 0) crosses the sample plane: the
-origin of chamber coordinates. Chamber coordinates are the nbs-bl
-manipulator axes with the motor offset taken out, as in
-``beam_on_sample``: the beam travels +y, and ``BeamTarget.frame`` gives
-which axis is outboard.
+The camera is fixed to the chamber and aimed at ``aim_mm``, by default
+where the beam meets the sample. Chamber coordinates are the nbs-bl
+manipulator axes with the motor offset taken out, as in ``beam_on_sample``:
+the beam axis (beam x = y = 0) runs along +y through the origin, the
+sample plane, and ``BeamTarget.frame`` gives which axis is outboard. A
+motor position (x, y, z, r) puts that bar point at the origin, so a sample
+move (nbs-bl puts the sample's centre, on the bar face, at the motor
+position) brings the face to the origin: for the standard bar at r = 90
+that is motor y = -12.25. At motor y = 0 the rotation axis is at the origin
+instead and the beam meets the face 12.25 mm upstream of the aim.
 
 Up is physical, not the beam frame's y: the manipulator hangs from its
 flange above the beam spot, so up is +z, toward the attachment point
 (nbs-bl puts the bar's free end at lower z). Increasing motor z then moves
 the bar down, as claude-pods' manipulator does.
 
-The camera sits ``distance_mm`` from the interaction point, raised by
+The camera sits ``distance_mm`` from the aim point, raised by
 ``elevation_deg`` above the horizontal (so it looks down at the bar) and
 turned ``azimuth_deg`` from the upstream direction toward outboard, so it
 sees the face the beam meets at an angle. Image up is the chamber's up as
@@ -66,6 +70,7 @@ class BarCameraSpec:
     motor_pvs: dict = field(default_factory=dict)  # manipulator x, y, z, r readbacks
     sim_conf: str = ""       # sim_conf.toml with the manipulator's sample_file
     device: str = "manipulator"
+    aim_mm: tuple = (0.0, 0.0, 0.0)  # chamber point at the image centre: the sample plane on the beam
     distance_mm: float = 150.0
     elevation_deg: float = 45.0  # down from horizontal
     azimuth_deg: float = 30.0    # from upstream toward outboard; not 45: two faces would shade alike
@@ -150,8 +155,9 @@ def camera_axes(spec, frame=None):
     upstream = np.array([0.0, -1.0, 0.0])  # rays travel +y
     az, el = math.radians(spec.azimuth_deg), math.radians(spec.elevation_deg)
     horiz = math.cos(az) * upstream + math.sin(az) * outboard
-    pos = spec.distance_mm * (math.cos(el) * horiz + math.sin(el) * up)
-    fwd = -pos / np.linalg.norm(pos)
+    offset = math.cos(el) * horiz + math.sin(el) * up
+    pos = np.asarray(spec.aim_mm, dtype=float) + spec.distance_mm * offset
+    fwd = -offset / np.linalg.norm(offset)
     right = np.cross(fwd, up)
     right /= np.linalg.norm(right)
     return pos, right, np.cross(right, fwd), fwd
@@ -188,8 +194,9 @@ def _clip_near(tri):
     return out
 
 
-def _fill(tri, value, signal, inv_depth, f):
-    """Z-buffered flat fill of a camera-space triangle (all depth >= NEAR)."""
+def _fill(tri, value, index, signal, quad, inv_depth, f):
+    """Z-buffered flat fill of a camera-space triangle (all depth >= NEAR)
+    with ``value``, recording ``index`` in ``quad``."""
     ny, nx = signal.shape
     col = (nx - 1) / 2 + f * tri[:, 0] / tri[:, 2]
     row = (ny - 1) / 2 - f * tri[:, 1] / tri[:, 2]
@@ -216,12 +223,14 @@ def _fill(tri, value, signal, inv_depth, f):
     zbuf = inv_depth[r0:r1 + 1, c0:c1 + 1]
     front = inside & (z > zbuf)
     win[front] = value
+    quad[r0:r1 + 1, c0:c1 + 1][front] = index
     zbuf[front] = z[front]
 
 
-def shade(scene, motor, spec):
-    """Noise-free brightness (0-1) per pixel: albedo times the cosine
-    between each face and the view direction, 0 where the bar is not."""
+def rasterise(scene, motor, spec):
+    """Per pixel, the noise-free brightness (0-1: albedo times the cosine
+    between the face and the view direction, 0 off the bar) and the index of
+    the quad drawn there (as in ``scene.quads``; -1 off the bar)."""
     corners, albedo = scene.quads(motor)
     pos, right, up, fwd = camera_axes(spec, scene.target.frame)
     cam = (corners - pos) @ np.column_stack([right, up, fwd])  # (n, 4, 3)
@@ -229,21 +238,23 @@ def shade(scene, motor, spec):
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     lambert = np.abs(normals @ fwd)
     signal = np.zeros((spec.ny, spec.nx))
+    index = np.full(signal.shape, -1)
     inv_depth = np.zeros_like(signal)  # 0 = nothing drawn yet (infinitely far)
     f = _focal_px(spec)
-    for quad, value in zip(cam, albedo * lambert):
+    for i, (quad, value) in enumerate(zip(cam, albedo * lambert)):
         for tri in (quad[[0, 1, 2]], quad[[0, 2, 3]]):
             if tri[:, 2].max() < NEAR:
                 continue
             poly = _clip_near(tri)
             for k in range(1, len(poly) - 1):
-                _fill(np.array([poly[0], poly[k], poly[k + 1]]), value, signal, inv_depth, f)
-    return signal
+                _fill(np.array([poly[0], poly[k], poly[k + 1]]), value, i,
+                      signal, index, inv_depth, f)
+    return signal, index
 
 
 def render_bar(scene, motor, spec, exposure_s, rng=None):
     """A uint16 (ny, nx) frame of the bar at motor position (x, y, z, r)."""
     signal = np.zeros((spec.ny, spec.nx))
     if exposure_s > 0:
-        signal = shade(scene, motor, spec) * spec.counts_full * exposure_s
+        signal = rasterise(scene, motor, spec)[0] * spec.counts_full * exposure_s
     return add_noise(signal, spec, rng)
