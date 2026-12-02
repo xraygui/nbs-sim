@@ -65,6 +65,12 @@ def render(rays, spec, exposure_s, scale=1.0, rng=None):
         signal = signal[:, ::-1]
     if spec.flip_y:
         signal = signal[::-1, :]
+    return add_noise(signal, spec, rng)
+
+
+def add_noise(signal, spec, rng=None):
+    """Shot noise on ``signal`` (counts), then ``spec.dark`` and read noise,
+    as a uint16 frame."""
     noisy = spec.shot_noise or spec.read_noise > 0
     if noisy and rng is None:
         rng = np.random.default_rng()

@@ -1,0 +1,245 @@
+"""
+Render a sample camera's view of the sample bar.
+
+The camera is fixed to the chamber and aimed at the interaction point, the
+point where the beam axis (beam x = y = 0) crosses the sample plane: the
+origin of chamber coordinates. Chamber coordinates are the nbs-bl
+manipulator axes with the motor offset taken out, as in
+``beam_on_sample``: the beam travels +y, and ``BeamTarget.frame`` gives
+which axes are beam-outboard and beam-up.
+
+The camera sits ``distance_mm`` from the interaction point, raised by
+``elevation_deg`` above the horizontal (so it looks down at the bar) and
+turned ``azimuth_deg`` from the upstream direction toward outboard, so it
+sees the face the beam meets at an angle. Image up is the chamber's up as
+seen by the camera.
+
+The scene is the bar's six faces and each sample's rectangle, as flat
+quads. A bar point is moved into the chamber as the exact inverse of
+``BeamTarget._rays_in_manip``: misalignment forward, rotate by +r, subtract
+the motor position. Each quad is shaded flat (Lambert, with the light
+along the camera's view direction), so a face seen square-on is brightest.
+The signal is ``albedo * cos(angle) * counts_full * exposure_s`` per pixel
+(``counts_full`` is counts per second for a white face seen square-on),
+then dark, shot and read noise as for the screen cameras.
+"""
+
+from __future__ import annotations
+
+import math
+import zlib
+from dataclasses import dataclass, field
+from os.path import dirname, isabs, join
+
+import numpy as np
+
+from ..beam_on_sample import BeamTarget, parse_beam_frame
+from .render import add_noise
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11
+    import tomli as tomllib
+
+BAR_ALBEDO = 0.35
+SAMPLE_LIFT = 0.01  # mm: samples are drawn this far off the bar face, above z-fighting
+NEAR = 1.0          # mm: geometry nearer the camera than this is clipped
+
+# corners of the bar's 6 faces, as indices into the 8 corners of its box
+_BOX_FACES = np.array([
+    [0, 1, 3, 2], [4, 6, 7, 5],  # -bar x, +bar x
+    [0, 4, 5, 1], [2, 3, 7, 6],  # free end (bar y = 0), attachment end
+    [0, 2, 6, 4], [1, 5, 7, 3],  # -bar z, +bar z
+])
+
+
+@dataclass
+class BarCameraSpec:
+    name: str
+    cam_prefix: str          # pvaDriver IOC prefix of the cam plugin
+    image_pv: str            # PVA name the bridge serves
+    motor_pvs: dict = field(default_factory=dict)  # manipulator x, y, z, r readbacks
+    sim_conf: str = ""       # sim_conf.toml with the manipulator's sample_file
+    device: str = "manipulator"
+    distance_mm: float = 150.0
+    elevation_deg: float = 45.0  # down from horizontal
+    azimuth_deg: float = 30.0    # from upstream toward outboard; not 45: two faces would shade alike
+    fov_deg: float = 30.0        # horizontal
+    nx: int = 640
+    ny: int = 480
+    dark: float = 50.0
+    read_noise: float = 3.0
+    shot_noise: bool = True
+    counts_full: float = 4.0e4   # counts/s for a white face seen square-on
+
+
+def sample_albedo(sample_id):
+    """A sample's fixed albedo, brighter than the bar and distinct per id."""
+    return 0.45 + 0.4 * ((zlib.crc32(str(sample_id).encode()) % 1000) / 1000)
+
+
+def _homogeneous(m, pts):
+    return pts @ m[:3, :3].T + m[:3, 3]
+
+
+class BarScene:
+    """The bar and its samples as quads, from a ``BeamTarget``."""
+
+    def __init__(self, target: BeamTarget):
+        self.target = target
+        a, b = target.half
+        box = np.array([[x, y, z] for x in (-a, a) for y in (0.0, target.length)
+                        for z in (-b, b)])
+        bar = _homogeneous(np.linalg.inv(target.bar_inv), box)[_BOX_FACES]
+        quads, albedo = [bar], [np.full(len(bar), BAR_ALBEDO)]
+        for inv, (hw, hh), sid in zip(target.sample_inv, target.sample_half, target.ids):
+            rect = np.array([[-hw, -hh, SAMPLE_LIFT], [hw, -hh, SAMPLE_LIFT],
+                             [hw, hh, SAMPLE_LIFT], [-hw, hh, SAMPLE_LIFT]])
+            quads.append(_homogeneous(np.linalg.inv(inv), rect)[None])
+            albedo.append([sample_albedo(sid)])
+        self._ideal = np.concatenate(quads)  # (n, 4, 3), ideal-bar manipulator coords
+        self._albedo = np.concatenate(albedo).astype(float)
+
+    @classmethod
+    def from_sim_conf(cls, path, device="manipulator", basedir=None):
+        """The scene of ``[devices][device]`` in a sim_conf.toml: its
+        ``sample_file`` (relative to ``basedir``, default the TOML's
+        directory), ``misalignment`` and ``beam_frame``. No sample file
+        gives the bare bar."""
+        from ..samples import SampleMap
+
+        with open(path, "rb") as f:
+            entry = tomllib.load(f).get("devices", {}).get(device, {})
+        mis = entry.get("misalignment")
+        frame = entry.get("beam_frame")
+        sample_file = entry.get("sample_file")
+        if not sample_file:
+            return cls(BeamTarget.bare_bar(misalignment=mis, beam_frame=frame))
+        if not isabs(sample_file):
+            sample_file = join(dirname(path) if basedir is None else basedir, sample_file)
+        smap = SampleMap(sample_file, misalignment=mis)
+        return cls(BeamTarget.from_sample_map(smap, frame))
+
+    def quads(self, motor):
+        """``(corners (n, 4, 3), albedo (n,))`` in chamber coordinates at
+        motor position (x, y, z, r): the bar's 6 faces, then one per sample."""
+        x, y, z, r = motor
+        p = self._ideal.reshape(-1, 3)
+        if self.target.mis is not None:  # ideal bar -> true bar
+            mrot, attach, shift = self.target.mis
+            p = (p - attach) @ mrot.T + attach + shift
+        phi = math.radians(r)
+        c, s = math.cos(phi), math.sin(phi)
+        rot = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        p = p @ rot.T - np.array([x, y, z], dtype=float)
+        return p.reshape(self._ideal.shape), self._albedo.copy()
+
+
+def camera_axes(spec, frame=None):
+    """Camera position, and unit right, up and forward vectors, in chamber
+    coordinates. ``frame`` is ``BeamTarget.frame`` (default beam frame)."""
+    (ix, sx), (iy, sy) = frame or parse_beam_frame(None)
+    outboard = np.zeros(3)
+    outboard[ix] = sx
+    up = np.zeros(3)
+    up[iy] = sy
+    upstream = np.array([0.0, -1.0, 0.0])  # rays travel +y
+    az, el = math.radians(spec.azimuth_deg), math.radians(spec.elevation_deg)
+    horiz = math.cos(az) * upstream + math.sin(az) * outboard
+    pos = spec.distance_mm * (math.cos(el) * horiz + math.sin(el) * up)
+    fwd = -pos / np.linalg.norm(pos)
+    right = np.cross(fwd, up)
+    right /= np.linalg.norm(right)
+    return pos, right, np.cross(right, fwd), fwd
+
+
+def _focal_px(spec):
+    return (spec.nx / 2) / math.tan(math.radians(spec.fov_deg) / 2)
+
+
+def project(points, spec, frame=None):
+    """``(col, row, depth)`` of chamber ``points`` (n, 3) on the sensor;
+    depth (mm along the view axis) <= 0 is behind the camera."""
+    pos, right, up, fwd = camera_axes(spec, frame)
+    rel = np.asarray(points, dtype=float) - pos
+    depth = rel @ fwd
+    f = _focal_px(spec)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        col = (spec.nx - 1) / 2 + f * (rel @ right) / depth
+        row = (spec.ny - 1) / 2 - f * (rel @ up) / depth
+    return col, row, depth
+
+
+def _clip_near(tri):
+    """The part of triangle ``tri`` (3, 3; camera x, y, depth) in front of
+    the near plane, as a polygon (list of vertices)."""
+    out = []
+    for i in range(3):
+        a, b = tri[i], tri[(i + 1) % 3]
+        if a[2] >= NEAR:
+            out.append(a)
+        if (a[2] >= NEAR) != (b[2] >= NEAR):
+            t = (NEAR - a[2]) / (b[2] - a[2])
+            out.append(a + t * (b - a))
+    return out
+
+
+def _fill(tri, value, signal, inv_depth, f):
+    """Z-buffered flat fill of a camera-space triangle (all depth >= NEAR)."""
+    ny, nx = signal.shape
+    col = (nx - 1) / 2 + f * tri[:, 0] / tri[:, 2]
+    row = (ny - 1) / 2 - f * tri[:, 1] / tri[:, 2]
+    c0, c1 = max(int(math.ceil(col.min())), 0), min(int(math.floor(col.max())), nx - 1)
+    r0, r1 = max(int(math.ceil(row.min())), 0), min(int(math.floor(row.max())), ny - 1)
+    if c0 > c1 or r0 > r1:
+        return
+    (xa, xb, xc), (ya, yb, yc) = col, row
+    area = (xb - xa) * (yc - ya) - (xc - xa) * (yb - ya)
+    if abs(area) < 1e-12:
+        return
+    cc, rr = np.meshgrid(np.arange(c0, c1 + 1), np.arange(r0, r1 + 1))
+    # barycentric weights of each pixel centre
+    wa = ((xb - cc) * (yc - rr) - (xc - cc) * (yb - rr)) / area
+    wb = ((xc - cc) * (ya - rr) - (xa - cc) * (yc - rr)) / area
+    wc = 1.0 - wa - wb
+    eps = -1e-9
+    inside = (wa >= eps) & (wb >= eps) & (wc >= eps)
+    if not inside.any():
+        return
+    iz = 1.0 / tri[:, 2]  # 1/depth is linear in screen space
+    z = wa * iz[0] + wb * iz[1] + wc * iz[2]
+    win = signal[r0:r1 + 1, c0:c1 + 1]
+    zbuf = inv_depth[r0:r1 + 1, c0:c1 + 1]
+    front = inside & (z > zbuf)
+    win[front] = value
+    zbuf[front] = z[front]
+
+
+def shade(scene, motor, spec):
+    """Noise-free brightness (0-1) per pixel: albedo times the cosine
+    between each face and the view direction, 0 where the bar is not."""
+    corners, albedo = scene.quads(motor)
+    pos, right, up, fwd = camera_axes(spec, scene.target.frame)
+    cam = (corners - pos) @ np.column_stack([right, up, fwd])  # (n, 4, 3)
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 3] - corners[:, 0])
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    lambert = np.abs(normals @ fwd)
+    signal = np.zeros((spec.ny, spec.nx))
+    inv_depth = np.zeros_like(signal)  # 0 = nothing drawn yet (infinitely far)
+    f = _focal_px(spec)
+    for quad, value in zip(cam, albedo * lambert):
+        for tri in (quad[[0, 1, 2]], quad[[0, 2, 3]]):
+            if tri[:, 2].max() < NEAR:
+                continue
+            poly = _clip_near(tri)
+            for k in range(1, len(poly) - 1):
+                _fill(np.array([poly[0], poly[k], poly[k + 1]]), value, signal, inv_depth, f)
+    return signal
+
+
+def render_bar(scene, motor, spec, exposure_s, rng=None):
+    """A uint16 (ny, nx) frame of the bar at motor position (x, y, z, r)."""
+    signal = np.zeros((spec.ny, spec.nx))
+    if exposure_s > 0:
+        signal = shade(scene, motor, spec) * spec.counts_full * exposure_s
+    return add_noise(signal, spec, rng)
