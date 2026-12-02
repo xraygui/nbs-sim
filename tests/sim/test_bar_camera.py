@@ -79,11 +79,22 @@ def test_moving_x_shifts_bar_sideways(scene):
 
 def test_moving_z_shifts_bar_vertically(scene):
     s = quiet()
-    # the bar's free end is in view (further up, the bar fills the frame)
+    # the bar's free end is in view (further on, the bar fills the frame);
+    # +z lowers the manipulator, so the bar moves down the image
     rows = [centroid(render_bar(scene, (0, 0, z, 90), s, EXPOSURE), s)[0]
             for z in (250, 260, 270)]
-    assert abs(rows[1] - rows[0]) > 5
-    assert abs(rows[2] - rows[1]) > 5
+    assert rows[1] - rows[0] > 5
+    assert rows[2] - rows[1] > 5
+
+
+def test_bar_hangs_down_from_the_top_of_the_image(scene):
+    s = quiet()
+    lit = bright(render_bar(scene, (0, 0, 260, 90), s, EXPOSURE), s)
+    rows = np.nonzero(lit.any(axis=1))[0]
+    assert rows.min() == 0               # the bar runs up out of the frame
+    assert rows.max() > s.ny / 2         # its free end is below the centre
+    assert rows.max() < s.ny - 20        # and in view, with nothing below it
+    assert np.all(lit.any(axis=1)[: rows.max() + 1])  # unbroken from the top
 
 
 def test_rotation_changes_visible_face(scene):

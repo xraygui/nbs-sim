@@ -6,7 +6,12 @@ point where the beam axis (beam x = y = 0) crosses the sample plane: the
 origin of chamber coordinates. Chamber coordinates are the nbs-bl
 manipulator axes with the motor offset taken out, as in
 ``beam_on_sample``: the beam travels +y, and ``BeamTarget.frame`` gives
-which axes are beam-outboard and beam-up.
+which axis is outboard.
+
+Up is physical, not the beam frame's y: the manipulator hangs from its
+flange above the beam spot, so up is +z, toward the attachment point
+(nbs-bl puts the bar's free end at lower z). Increasing motor z then moves
+the bar down, as claude-pods' manipulator does.
 
 The camera sits ``distance_mm`` from the interaction point, raised by
 ``elevation_deg`` above the horizontal (so it looks down at the bar) and
@@ -20,7 +25,7 @@ quads. A bar point is moved into the chamber as the exact inverse of
 the motor position. Each quad is shaded flat (Lambert, with the light
 along the camera's view direction), so a face seen square-on is brightest.
 The signal is ``albedo * cos(angle) * counts_full * exposure_s`` per pixel
-(``counts_full`` is counts per second for a white face seen square-on),
+(``counts_full`` is counts per second at albedo 1, seen square-on),
 then dark, shot and read noise as for the screen cameras.
 """
 
@@ -70,7 +75,7 @@ class BarCameraSpec:
     dark: float = 50.0
     read_noise: float = 3.0
     shot_noise: bool = True
-    counts_full: float = 4.0e4   # counts/s for a white face seen square-on
+    counts_full: float = 2.0e5   # counts/s at albedo 1, face seen square-on
 
 
 def sample_albedo(sample_id):
@@ -138,11 +143,10 @@ class BarScene:
 def camera_axes(spec, frame=None):
     """Camera position, and unit right, up and forward vectors, in chamber
     coordinates. ``frame`` is ``BeamTarget.frame`` (default beam frame)."""
-    (ix, sx), (iy, sy) = frame or parse_beam_frame(None)
+    (ix, sx), _ = frame or parse_beam_frame(None)
     outboard = np.zeros(3)
     outboard[ix] = sx
-    up = np.zeros(3)
-    up[iy] = sy
+    up = np.array([0.0, 0.0, 1.0])  # toward the flange: the bar hangs down from it
     upstream = np.array([0.0, -1.0, 0.0])  # rays travel +y
     az, el = math.radians(spec.azimuth_deg), math.radians(spec.elevation_deg)
     horiz = math.cos(az) * upstream + math.sin(az) * outboard
