@@ -11,6 +11,7 @@ p4p = pytest.importorskip("p4p")
 from p4p.client.thread import Context as PVAContext  # noqa: E402
 
 from nbs_sim.camera.bridge import CameraBridge, load_cameras  # noqa: E402
+from nbs_sim.camera.bar import BarCameraSpec  # noqa: E402
 from nbs_sim.camera.render import CameraSpec  # noqa: E402
 
 PVA_SERVER = {"EPICS_PVAS_SERVER_PORT": "28075", "EPICS_PVAS_BROADCAST_PORT": "28076",
@@ -323,5 +324,98 @@ def test_no_flush_unless_idle_single(pvs):
         assert wait_for(lambda: pvs["PvNamePuts"].read().data[0] >= 1, timeout=15)
         time.sleep(3)
         assert pvs["AcquirePuts"].read().data[0] == 0
+    finally:
+        bridge.stop()
+
+
+# ---- bar cameras (kind = "bar") ---------------------------------------------
+MANIP = {k: f"TCAM:Manip:{k.upper()}" for k in "xyzr"}
+
+
+def bar_spec(tmp_path, **kw):
+    conf = tmp_path / "sim_conf.toml"
+    conf.write_text("[devices.manipulator]\n")  # no sample file: the bare bar
+    base = dict(name="t", cam_prefix="TCAM:cam1:", image_pv=IMAGE, motor_pvs=dict(MANIP),
+                sim_conf=str(conf), dark=DARK, read_noise=READ, shot_noise=False)
+    base.update(kw)
+    return BarCameraSpec(**base)
+
+
+def test_load_cameras_bar_kind(tmp_path):
+    p = tmp_path / "cameras.toml"
+    p.write_text('[[camera]]\nname = "fs1"\ncam_prefix = "A:cam1:"\nimage_pv = "A:Image"\n'
+                 'rays_pv = "A:Rays"\n\n'
+                 '[[camera]]\nkind = "bar"\nname = "bar_cam"\ncam_prefix = "B:cam1:"\n'
+                 'image_pv = "B:Image"\nsim_conf = "conf/sim_conf.toml"\n'
+                 'motor_pvs = { x = "M:X", y = "M:Y", z = "M:Z", r = "M:R" }\n'
+                 'aim_mm = [1, 2, 3]\ndistance_mm = 200\nelevation_deg = 40\n'
+                 'azimuth_deg = 20\nfov_deg = 25\nnx = 320\nny = 240\n'
+                 'counts_full = 1e5\nshot_noise = false\ndevice = "manip2"\n')
+    screen, bar = load_cameras(p)
+    assert isinstance(screen, CameraSpec) and screen.name == "fs1"
+    assert isinstance(bar, BarCameraSpec)
+    assert bar.motor_pvs == {"x": "M:X", "y": "M:Y", "z": "M:Z", "r": "M:R"}
+    assert bar.aim_mm == (1.0, 2.0, 3.0)
+    assert bar.sim_conf == str(tmp_path / "conf" / "sim_conf.toml")  # relative to the TOML
+    assert (bar.distance_mm, bar.elevation_deg, bar.azimuth_deg, bar.fov_deg) == (200, 40, 20, 25)
+    assert (bar.nx, bar.ny, bar.counts_full, bar.shot_noise) == (320, 240, 1e5, False)
+    assert bar.device == "manip2"
+
+
+def test_load_cameras_unknown_kind(tmp_path):
+    p = tmp_path / "cameras.toml"
+    p.write_text('[[camera]]\nkind = "nope"\nname = "x"\ncam_prefix = "A:"\nimage_pv = "A"\n')
+    with pytest.raises(ValueError, match="nope"):
+        load_cameras(p)
+
+
+def test_bar_camera_follows_motor(pvs, pva, ca, tmp_path):
+    (mx,) = ca.get_pvs(MANIP["x"], timeout=5)
+    mx.wait_for_connection(timeout=30)
+    bridge = run_bridge(bar_spec(tmp_path))
+    try:
+        frames = Frames(pva, IMAGE)
+        n0 = settle(frames)
+        trigger(pvs)
+        assert wait_for(lambda: frames.count() > n0, timeout=5)
+        first = frames.since(n0)[-1][1]
+        assert first.max() > DARK + 1000  # the bar is in view
+        mx.write([5.0], wait=True)
+        assert wait_for(lambda: bridge.mon.scalar(MANIP["x"]) == 5.0, timeout=5)
+        n1 = frames.count()
+        trigger(pvs)
+        assert wait_for(lambda: frames.count() > n1, timeout=5)
+        second = frames.since(n1)[-1][1]
+        assert not np.array_equal(first, second)
+        assert abs(centroid_col(second) - centroid_col(first)) > 20
+    finally:
+        mx.write([0.0], wait=True)
+        bridge.stop()
+
+
+def test_bar_camera_without_motor_pvs_gives_dark_frame(pvs, pva, tmp_path):
+    missing = {k: f"TCAM:NoSuchManip:{k}" for k in "xyzr"}
+    bridge = run_bridge(bar_spec(tmp_path, motor_pvs=missing))
+    try:
+        frames = Frames(pva, IMAGE)
+        n0 = settle(frames)
+        trigger(pvs)
+        assert wait_for(lambda: frames.count() > n0, timeout=5)
+        img = frames.since(n0)[0][1]
+        assert img.shape == (480, 640)
+        assert img.max() <= DARK + 6 * READ
+    finally:
+        bridge.stop()
+
+
+def test_bar_camera_missing_sim_conf_gives_dark_frame(pvs, pva, tmp_path):
+    # the scene can't be built: serve dark frames, don't take the bridge down
+    bridge = run_bridge(bar_spec(tmp_path, sim_conf=str(tmp_path / "missing.toml")))
+    try:
+        frames = Frames(pva, IMAGE)
+        n0 = settle(frames)
+        trigger(pvs)
+        assert wait_for(lambda: frames.count() > n0, timeout=5)
+        assert frames.since(n0)[0][1].max() <= DARK + 6 * READ
     finally:
         bridge.stop()

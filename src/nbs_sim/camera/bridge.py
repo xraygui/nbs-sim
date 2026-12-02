@@ -33,8 +33,17 @@ bridge spends that stale delivery on one throwaway acquisition (it writes
 ``cam1:Acquire``), so every later Acquire waits for a properly exposed
 frame.
 
-Config: a TOML file of ``[[camera]]`` tables whose keys are
-``render.CameraSpec`` fields.
+Bar cameras (``kind = "bar"``) show the sample bar seen by a fixed sample
+camera instead (``bar.render_bar``): the scene is built once from the
+camera's ``sim_conf`` and each frame is rendered at the latest manipulator
+readbacks (``motor_pvs``). They are not scaled by ring current. A frame is
+dark while any readback is unknown, or if the scene could not be built (the
+error is logged; the other cameras keep working).
+
+Config: a TOML file of ``[[camera]]`` tables. ``kind`` is ``"screen"``
+(the default: keys are ``render.CameraSpec`` fields) or ``"bar"`` (keys are
+``bar.BarCameraSpec`` fields; a relative ``sim_conf`` is relative to the
+TOML file).
 """
 
 from __future__ import annotations
@@ -43,11 +52,13 @@ import argparse
 import logging
 import threading
 import time
+from os.path import dirname, isabs, join
 
 import numpy as np
 
 from ..beam_on_sample import Rays
-from .render import CameraSpec, render
+from .bar import BarCameraSpec, BarScene, render_bar
+from .render import CameraSpec, add_noise, render
 
 try:
     import tomllib
@@ -61,15 +72,27 @@ MIN_WAIT_S = 0.05
 
 
 def load_cameras(path):
-    """``CameraSpec`` per ``[[camera]]`` table of a TOML file."""
+    """A spec per ``[[camera]]`` table of a TOML file: ``CameraSpec`` for
+    ``kind = "screen"`` (the default), ``BarCameraSpec`` for ``"bar"``."""
     with open(path, "rb") as f:
         data = tomllib.load(f)
     specs = []
     for table in data.get("camera", []):
         table = dict(table)
-        if "centre_mm" in table:
-            table["centre_mm"] = tuple(float(v) for v in table["centre_mm"])
-        specs.append(CameraSpec(**table))
+        kind = table.pop("kind", "screen")
+        if kind == "screen":
+            if "centre_mm" in table:
+                table["centre_mm"] = tuple(float(v) for v in table["centre_mm"])
+            specs.append(CameraSpec(**table))
+        elif kind == "bar":
+            if "aim_mm" in table:
+                table["aim_mm"] = tuple(float(v) for v in table["aim_mm"])
+            conf = table.get("sim_conf")
+            if conf and not isabs(conf):
+                table["sim_conf"] = join(dirname(str(path)), conf)
+            specs.append(BarCameraSpec(**table))
+        else:
+            raise ValueError(f"camera {table.get('name')!r}: unknown kind {kind!r}")
     return specs
 
 
@@ -139,6 +162,11 @@ class _Monitors:
 
 
 class _Camera:
+    """pvaDriver handling shared by every camera (Acquire, PvConnection, the
+    fresh frame on connect). Subclasses are the frame sources: they give
+    ``dark_frame``, ``input_pvs`` (watched; the frame depends on them) and
+    ``frame``."""
+
     def __init__(self, spec, mon, pv, stop):
         self.spec = spec
         self.mon = mon
@@ -154,11 +182,8 @@ class _Camera:
         for name in ("AcquireTime_RBV", "AcquirePeriod_RBV", "ImageMode_RBV",
                      "NumImages_RBV"):
             mon.watch(p + name)
-        mon.watch(spec.rays_pv)
-        for name in (spec.path_clear_pv, spec.current_pv,
-                     (spec.visible_when or {}).get("pv")):
-            if name:
-                mon.watch(name)
+        for name in self.input_pvs():
+            mon.watch(name)
         mon.watch(self.acquire_pv, self._acquire_changed)
         mon.watch(self.connection_pv, self._connection_changed)
 
@@ -170,39 +195,24 @@ class _Camera:
     def acquiring(self):
         return bool(self.mon.scalar(self.acquire_pv, 0))
 
-    def scale(self):
-        s = self.spec
-        if s.visible_when:
-            v = self.mon.scalar(s.visible_when["pv"])
-            if v is None or v != s.visible_when.get("eq", 1):
-                return 0.0
-        if s.path_clear_pv:
-            v = self.mon.scalar(s.path_clear_pv)
-            if v is not None and not v:
-                return 0.0
-        if s.current_pv:
-            v = self.mon.scalar(s.current_pv)
-            if v is not None:
-                return max(float(v), 0.0) / s.ref_current_ma
-        return 1.0
+    # ---- frame source (subclasses) -------------------------------------------
+    @staticmethod
+    def dark_frame(spec):
+        """A frame with no signal: the PV's initial value."""
+        raise NotImplementedError
 
-    def rays(self):
-        data = self.mon.get(self.spec.rays_pv)
-        if data is None or len(data) < 5:
-            return None
-        return Rays.from_flat(data)
+    def input_pvs(self):
+        """The CA PVs the frame depends on."""
+        raise NotImplementedError
 
-    # ---- frames -------------------------------------------------------------
     def frame(self, exposure):
-        return render(self.rays(), self.spec, exposure, self.scale(), self.rng)
+        raise NotImplementedError
 
     def inputs_known(self):
         """Whether every PV the frame depends on has a value."""
-        s = self.spec
-        names = [s.rays_pv, s.path_clear_pv, s.current_pv,
-                 (s.visible_when or {}).get("pv")]
-        return all(self.mon.get(n) is not None for n in names if n)
+        return all(self.mon.get(n) is not None for n in self.input_pvs())
 
+    # ---- pvaDriver ----------------------------------------------------------
     def connected(self):
         """pvaDriver's PvConnection_RBV: True Up, False Down, None unknown."""
         v = self.mon.scalar(self.connection_pv)
@@ -257,8 +267,93 @@ class _Camera:
             self.busy.release()
 
 
+class _ScreenCamera(_Camera):
+    """A screen camera: the screen's rays (``render.render``)."""
+
+    @staticmethod
+    def dark_frame(spec):
+        return render(None, spec, 0.0)
+
+    def input_pvs(self):
+        s = self.spec
+        names = [s.rays_pv, s.path_clear_pv, s.current_pv,
+                 (s.visible_when or {}).get("pv")]
+        return [n for n in names if n]
+
+    def scale(self):
+        s = self.spec
+        if s.visible_when:
+            v = self.mon.scalar(s.visible_when["pv"])
+            if v is None or v != s.visible_when.get("eq", 1):
+                return 0.0
+        if s.path_clear_pv:
+            v = self.mon.scalar(s.path_clear_pv)
+            if v is not None and not v:
+                return 0.0
+        if s.current_pv:
+            v = self.mon.scalar(s.current_pv)
+            if v is not None:
+                return max(float(v), 0.0) / s.ref_current_ma
+        return 1.0
+
+    def rays(self):
+        data = self.mon.get(self.spec.rays_pv)
+        if data is None or len(data) < 5:
+            return None
+        return Rays.from_flat(data)
+
+    def frame(self, exposure):
+        return render(self.rays(), self.spec, exposure, self.scale(), self.rng)
+
+
+class _BarCamera(_Camera):
+    """A sample camera: the bar at the manipulator readbacks
+    (``bar.render_bar``). Dark while a readback is unknown or without a
+    scene."""
+
+    AXES = ("x", "y", "z", "r")
+
+    def __init__(self, spec, mon, pv, stop):
+        self.scene = None
+        try:
+            self.scene = BarScene.from_sim_conf(spec.sim_conf, spec.device)
+        except Exception:
+            log.exception("camera %s: no bar scene from %r (serving dark frames)",
+                          spec.name, spec.sim_conf)
+        missing = [a for a in self.AXES if not spec.motor_pvs.get(a)]
+        if missing:
+            log.error("camera %s: no motor_pvs for %s (serving dark frames)",
+                      spec.name, ", ".join(missing))
+        super().__init__(spec, mon, pv, stop)
+
+    @staticmethod
+    def dark_frame(spec, rng=None):
+        return add_noise(np.zeros((spec.ny, spec.nx)), spec, rng)
+
+    def input_pvs(self):
+        return [n for n in (self.spec.motor_pvs.get(a) for a in self.AXES) if n]
+
+    def motor(self):
+        """(x, y, z, r) readbacks, or None if any is unknown."""
+        values = [self.mon.scalar(self.spec.motor_pvs.get(a)) if self.spec.motor_pvs.get(a)
+                  else None for a in self.AXES]
+        if any(v is None for v in values):
+            return None
+        return tuple(float(v) for v in values)
+
+    def frame(self, exposure):
+        motor = self.motor()
+        if self.scene is None or motor is None:
+            return self.dark_frame(self.spec, self.rng)
+        return render_bar(self.scene, motor, self.spec, exposure, self.rng)
+
+
+def _camera_class(spec):
+    return _BarCamera if isinstance(spec, BarCameraSpec) else _ScreenCamera
+
+
 class CameraBridge:
-    """Serve ``specs`` (``CameraSpec`` list) over PVA; ``pva_conf`` is the
+    """Serve ``specs`` (``CameraSpec``/``BarCameraSpec`` list) over PVA; ``pva_conf`` is the
     p4p server configuration (None: from the environment)."""
 
     def __init__(self, specs, pva_conf=None):
@@ -280,11 +375,12 @@ class CameraBridge:
         self.mon = _Monitors(self.ctx)
         providers = {}
         for spec in self.specs:
+            cls = _camera_class(spec)
             # A dark frame, not zeros: pvaDriver may hand the value it finds
             # at connect time to its first Acquire
-            pv = SharedPV(nt=NTNDArray(), initial=render(None, spec, 0.0))
+            pv = SharedPV(nt=NTNDArray(), initial=cls.dark_frame(spec))
             providers[spec.image_pv] = pv
-            self.cameras.append(_Camera(spec, self.mon, pv, self.stop_event))
+            self.cameras.append(cls(spec, self.mon, pv, self.stop_event))
         if self.pva_conf is None:
             self.server = Server(providers=[providers])
         else:
@@ -376,7 +472,7 @@ class CameraBridge:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Serve simulated screen-camera frames to areaDetector pvaDriver IOCs")
+        description="Serve simulated camera frames to areaDetector pvaDriver IOCs")
     parser.add_argument("--config", required=True, help="TOML file of [[camera]] tables")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)

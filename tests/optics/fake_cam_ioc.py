@@ -1,6 +1,6 @@
 """Serve the pvaDriver cam1: PVs the camera bridge reads, plus rays and
-screen/path PVs, as TCAM:, for test_camera_bridge. PvNamePuts counts writes
-to cam1:PvName."""
+screen/path PVs and manipulator readbacks (Manip:X/Y/Z/R, for bar cameras),
+as TCAM:, for test_camera_bridge. PvNamePuts counts writes to cam1:PvName."""
 
 import numpy as np
 from caproto import ChannelType
@@ -35,6 +35,11 @@ class FakeCam(PVGroup):
     rays = pvproperty(value=flat_rays(), dtype=float, max_length=5 * 4000, name="Rays")
     in_sts = pvproperty(value=1, dtype=int, name="In-Sts")
     path_clear = pvproperty(value=1, dtype=int, name="PathClear")
+    # at r = 90, y = -12.25 puts the bar face in the sample plane; z = 280 brings it into view
+    manip_x = pvproperty(value=0.0, dtype=float, name="Manip:X")
+    manip_y = pvproperty(value=-12.25, dtype=float, name="Manip:Y")
+    manip_z = pvproperty(value=280.0, dtype=float, name="Manip:Z")
+    manip_r = pvproperty(value=90.0, dtype=float, name="Manip:R")
 
     @pv_name.putter
     async def pv_name(self, instance, value):
