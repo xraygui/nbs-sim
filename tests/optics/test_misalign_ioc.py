@@ -24,3 +24,28 @@ def test_misalign_effect_moves_and_restores_the_beam(procs, ca):
     assert wait_for(near(ca, O + "fs1:CenX", base - 0.5, 0.05), timeout=10)
     write(ca, M + "Enable", 0)
     assert wait_for(near(ca, O + "fs1:CenX", base, 1e-9), timeout=10)
+
+
+def test_score_cli_over_ca(procs, ca, capsys):
+    from optics_ca import EXAMPLE
+    from test_optics_ioc import M1P
+
+    from nbs_sim.optics.score import main
+
+    start(procs, ca, map_ioc=False)
+    write(ca, M + "pitch", 0.05)
+    write(ca, M + "Enable", 1)
+    args = ["--map", str(EXAMPLE / "beam_map.toml"), "--json"]
+    assert main(args) == 0
+    r = json.loads(capsys.readouterr().out)
+    assert r["offsets"] == {"m1": {"pitch": 0.05, "translation": 0.0, "roll": 0.0}}
+    assert r["beam_at_sample"] and abs(r["centre_mm"][0]) > 0.1  # ~0.28 mm here
+    assert r["motor_minus_offset"]["m1"]["pitch"] == -0.05
+    # moving the motor to the offset aligns the beam perfectly
+    write(ca, M1P, 0.05)
+    assert wait_for(lambda: abs(read(ca, M1P) - 0.05) < 1e-9, timeout=5)
+    assert main(args) == 0
+    r = json.loads(capsys.readouterr().out)
+    assert r["flux_ratio"] == 1.0 and r["centre_mm"] == [0.0, 0.0]
+    write(ca, M + "Enable", 0)
+    write(ca, M1P, 0.0)
