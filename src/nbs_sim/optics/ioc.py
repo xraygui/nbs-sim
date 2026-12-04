@@ -41,6 +41,8 @@ from caproto.server import run
 from ..beam_map.mapfile import (MapError, default_overlay, is_string_key, key_pv,
                                 load_map, string_key)
 from ..channels import ReadOnlyDouble, ReadOnlyEnum, ReadOnlyInteger, ReadOnlyString
+from ..effects import Effect, EffectRegistry, Param
+from .engine import misalign_key
 from .layout import default_layout, load_layout, overlay_bypasses
 from .runner import OpticsRunner
 
@@ -57,6 +59,7 @@ MOMENTS = {
     "DivY": ("div_y", "mrad"),
 }
 _UNSET = object()
+MISALIGN_UNITS = {"pitch": "mrad", "translation": "mm", "roll": "mrad"}
 
 
 def _same(a, b):
@@ -101,6 +104,8 @@ class OpticsIOC:
                 self.ray_channels[el.name] = chans
                 self.pvdb[f"{p}{el.name}:Rays"] = chans["rays"]
                 self.pvdb[f"{p}{el.name}:RaysCount"] = chans["count"]
+        self.effects = self._make_effects()
+        self.pvdb.update(self.effects.pvdb())
         self.screen_channels = {}
         for el in layout.screens():
             nx, ny = el.bins or layout.profile_bins
@@ -116,6 +121,38 @@ class OpticsIOC:
             self.pvdb[f"{p}{el.name}:ProfileShape"] = chans["shape"]
             self.pvdb[f"{p}{el.name}:ProfileExtent"] = chans["extent"]
             self.pvdb[f"{p}{el.name}:Inserted"] = chans["inserted"]
+
+    # ---- sim effects ----------------------------------------------------
+    def _make_effects(self):
+        """``SIMCTL:optics:`` effects: one ``<mirror>.misalign`` per mirror
+        with misalignable inputs. Its parameters are offsets in the motor's
+        units, limited by the layout's ``misalign_cap``."""
+        registry = EffectRegistry(process="optics")
+        by_name = {el.name: el for el in self.layout.elements}
+        for name, axes in self.layout.misalign_axes().items():
+            caps = by_name[name].misalign_cap
+            params = [
+                Param(axis, 0.0, units=MISALIGN_UNITS[axis],
+                      description=f"{axis} offset: the best reading is nominal + offset",
+                      min=-caps[axis] if axis in caps else None, max=caps.get(axis))
+                for axis in axes
+            ]
+            registry.register(name, Effect(
+                "misalign", f"{name} sits off by these offsets (motor units)",
+                params=params, on_change=self._effect_changed))
+        return registry
+
+    def _effect_changed(self, effect, changed):
+        self.dirty = True
+
+    def offsets(self):
+        """Misalignment offsets of the enabled effects, as values-dict keys."""
+        out = {}
+        for effect in self.effects.effects.values():
+            if effect.enabled:
+                for axis in effect.params:
+                    out[misalign_key(effect.owner, axis)] = float(effect.get(axis))
+        return out
 
     # ---- writing --------------------------------------------------------
     async def _write(self, channel, value):
@@ -163,7 +200,7 @@ class OpticsIOC:
         while True:
             if self.dirty:
                 self.dirty = False
-                res = await self.runner.compute(dict(self.values))
+                res = await self.runner.compute({**self.values, **self.offsets()})
                 if res is not None:
                     self.result = res
                     try:
@@ -174,6 +211,8 @@ class OpticsIOC:
 
     async def monitor(self, async_lib):
         """Startup hook: start the loop, then track every input PV."""
+        if not self.effects.started:
+            await self.effects.startup()
         if self._task is None:
             self._task = asyncio.ensure_future(self.loop())
         if not self.values:
