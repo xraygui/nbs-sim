@@ -112,10 +112,23 @@ nbs-sim-ctl enable es_pressure.leak [pressure=5e-6]
 nbs-sim-ctl disable es_pressure.leak
 nbs-sim-ctl set es_pressure.leak pressure=2e-6
 nbs-sim-ctl seed 42
+nbs-sim-ctl misalign random --seed 7 [--size pitch=0.1] [--cap roll=0.5] [--save truth.json]
+nbs-sim-ctl misalign show
+nbs-sim-ctl misalign clear
 ```
 
 It talks to `main`, plus `--process NAME` (repeatable) or the `_process`
-values in `--startup-dir DIR`. Names are resolved through the manifests; an
+values in `--startup-dir DIR`. `--optional-process NAME` adds a process only
+if its manifest answers (a warning otherwise), e.g. the optics IOC's
+`optics`, which claude-pods' `simctl` task always passes.
+
+`misalign` drives the optics IOC's `<mirror>.misalign` effects (see
+`docs/beam-optics.md`, "Mirror misalignment and scoring"): `random` draws
+one Gaussian offset per mirror axis from the seed, in effect-name then axis
+order, redrawn while beyond the cap (the parameter's max, from the layout's
+`misalign_cap`, or `--cap`); sigma is `--size` or half the cap. It writes the
+parameters, then `Enable`, and `--save` writes `{seed, offsets, caps,
+sizes}` as JSON. `clear` disables every misalign effect and zeroes it. Names are resolved through the manifests; an
 unknown name lists the known ones. Errors name the PV and process. Writes go
 to the injection log with `--log FILE` or `NBS_SIM_INJECTION_LOG`.
 

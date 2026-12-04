@@ -37,7 +37,7 @@ For the xrt backend, install the extra (`pip install nbs-sim[xrt]`) and set `[op
 - `[source]`: `node`, `s`, `undulator_length_m`, `energy` (an input in eV), `sigma_e = { x_mm, xp_mrad, y_mm, yp_mrad }` and `bandwidth_rel`.
   - The photon size `sqrt(2 lambda L) / 4 pi` and divergence `sqrt(lambda / 2 L)` combine in quadrature with the electron beam, so the beam's size changes with energy.
 - `[[element]]`: `name` (no `.`, `:` or spaces), `node` (a map node), `type`, `s` (m), and the type's keys:
-  - `mirror`: `plane` (`x` or `y`), `side` (+1 or -1), `theta_mrad`, `length_mm`, `width_mm`, and the inputs `pitch`, `translation`, `roll`, `focal_x_m` and `focal_y_m`. With either focal length set, xrt uses a toroid.
+  - `mirror`: `plane` (`x` or `y`), `side` (+1 or -1), `theta_mrad`, `length_mm`, `width_mm`, and the inputs `pitch`, `translation`, `roll`, `focal_x_m` and `focal_y_m`. With either focal length set, xrt uses a toroid. `misalign_cap = { pitch, translation, roll }` (motor units, only for inputs the mirror has) limits the mirror's misalign offsets (see "Mirror misalignment and scoring").
   - `slit`: the inputs `top`, `bottom`, `inboard` and `outboard`, as blade edges in beam-frame mm. A missing blade is open.
   - `aperture`: `shape` (`rect` or `ellipse`), `half_x_mm` and `half_y_mm`.
   - `attenuator`: the input `transmission` (required), clipped to [0, 1], a uniform factor on every ray's weight. A disconnected PV counts as 1 unless `default` says otherwise. Use it for any transmission the sim fakes outside the optics (the exit slit's ramp, the multimesh meshes), so the rays, and every camera and manipulator reading them, carry it.
@@ -225,12 +225,22 @@ The IOC tests use CA ports 28064/28065 on loopback.
 - Found and fixed live: the fs1 sim Screen's prefix; pvaDriver's first Acquire after a connect returns the connect-time value (the bridge posts a fresh frame before PvName and flushes once when idle in Single mode); a dark, not zero, initial frame.
 - Not exercised live: a scan suspending on the phosphor (the map side was checked), and HDF5 through the queueserver (covered by claude-pods `tests/test_camera_pod.py` against the same container).
 
+## Mirror misalignment and scoring
+
+Design: `docs/plans/2026-12-04-optics-misalignment-design.md` (Jamie, 2026-12-04). Alignment code needs a beamline that is genuinely misaligned, judged by the beam it produces.
+
+- **Effects.** The optics IOC serves its own sim effects (`EffectRegistry(process="optics")`: `SIMCTL:optics:Manifest` and `Seed`): one `<mirror>.misalign` per mirror with `pitch`/`translation`/`roll` inputs. Parameters are offsets in motor units, limited to ±`misalign_cap`. Enabled, the mirror sits off by them: the IOC adds them to the values under `misalign_key(mirror, axis)` and `engine.resolve` subtracts `sign * scale * offset` from the input, so the best motor reading is `nominal + offset`. Readbacks stay honest. Any change marks the beam dirty; with no offsets the output is bit-identical.
+- **Drawing them.** `nbs-sim-ctl misalign random --seed N` (`docs/sim-control.md`). claude-pods' caps keep the beam on fs1_cam with M1's motors at 0 (worst cap corner 7.9 mm off-centre, `tests/optics/test_claude_pods_layout.py`); a draw may lose the beam at the sample.
+- **Scoring.** `nbs-sim-optics-score --map M [--layout L] [--at NODE] [--json]` (`nbs_sim.optics.score`) reads the inputs and enabled offsets over CA and runs the engine twice on the same layout: live (readings plus offsets) and ideal (mirror inputs at nominal, no offsets), every attenuator held at 1 (their live values are reported under `held`). At the sample (the last node, or `--at`) it reports `beam_at_sample`, `flux_ratio` (live/ideal weight), `centre_mm` (live - ideal), `size_ratio`, and for information `motor_minus_offset` per axis. A perfectly aligned beam scores exactly 1 / 0 mm. With no beam at the sample: `beam_at_sample` false, `flux_ratio` 0, the rest null. Run it where the backend is (claude-pods: `pixi run -e pods optics-score`, in the optics-ioc container), by whatever drives a test, never by the code under test.
+- **claude-pods geometry** (same thread): M1 deflects horizontally, M3 vertically (up); no branches. xrt waist unchanged: 50.0 m, 1.02 x 0.99 mm FWHM.
+- **Not hidden:** the offsets are readable on `SIMCTL:` PVs; an e2e harness must keep them from the agent under test.
+
 ## Not done yet
 
 These are plan Steps C (rest), E and F:
 - the 42 m beam-defining slit and beam-pipe apertures (deferred by Jamie)
 - GUI models for the ladder and the cameras; camera images in Tiled
-- optics effects (`m1.thermal_drift`, orbit, backlash, burn)
+- more optics effects (`m1.thermal_drift`, orbit, backlash, burn); `<mirror>.misalign` exists
 - grating dispersion
 
 Also open: beam pipes and detector apertures (e.g. the i0 mesh frame) as `aperture` elements, and per-sample inhomogeneity (a yield map over the hit coordinates).
