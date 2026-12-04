@@ -67,7 +67,8 @@ _INPUT_KEYS = {"pv", "value", "scale", "sign", "nominal", "default", "units"}
 _COMMON = {"name", "node", "type", "s", "desc"}
 _TYPE_KEYS = {
     "mirror": {"plane", "side", "theta_mrad", "length_mm", "width_mm",
-               "pitch", "translation", "roll", "focal_x_m", "focal_y_m"},
+               "pitch", "translation", "roll", "focal_x_m", "focal_y_m",
+               "misalign_cap"},
     "slit": {"top", "bottom", "inboard", "outboard"},
     "aperture": {"shape", "half_x_mm", "half_y_mm"},
     "attenuator": {"transmission"},
@@ -129,6 +130,9 @@ class ElementSpec:
     roll: LiveInput | None = None
     focal_x_m: LiveInput | None = None
     focal_y_m: LiveInput | None = None
+    # sim misalignment: largest offset a random draw may give each axis
+    # (motor units); becomes the misalign effect's parameter limits
+    misalign_cap: dict = field(default_factory=dict)
     # slit
     top: LiveInput | None = None
     bottom: LiveInput | None = None
@@ -181,6 +185,18 @@ class Layout:
     def nodes(self):
         """Map nodes that have elements, in beam order."""
         return list(self.by_node)
+
+    def misalign_axes(self):
+        """Mirror name -> its live inputs that can be misaligned, in
+        (pitch, translation, roll) order."""
+        out = {}
+        for el in self.elements:
+            if el.type == "mirror":
+                axes = tuple(a for a in ("pitch", "translation", "roll")
+                             if getattr(el, a) is not None)
+                if axes:
+                    out[el.name] = axes
+        return out
 
     def screens(self):
         return [el for el in self.elements if el.type == "screen"]
@@ -271,6 +287,21 @@ def _element(spec, where):
         for key in ("pitch", "translation", "roll", "focal_x_m", "focal_y_m"):
             if key in spec:
                 kw[key] = parse_input(spec[key], f"{w} {key}")
+        if "misalign_cap" in spec:
+            caps = spec["misalign_cap"]
+            if not isinstance(caps, dict):
+                raise LayoutError(f"{w}: misalign_cap must be a table")
+            out = {}
+            for axis, cap in caps.items():
+                if axis not in ("pitch", "translation", "roll"):
+                    raise LayoutError(f"{w}: misalign_cap keys are pitch, translation, roll")
+                if axis not in spec:
+                    raise LayoutError(f"{w}: misalign_cap {axis}: the mirror has no {axis} input")
+                cap = _num(cap, f"{w} misalign_cap")
+                if not cap > 0:
+                    raise LayoutError(f"{w}: misalign_cap {axis} must be positive")
+                out[axis] = cap
+            kw["misalign_cap"] = out
     elif typ == "slit":
         for key in ("top", "bottom", "inboard", "outboard"):
             if key in spec:

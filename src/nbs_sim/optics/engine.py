@@ -88,6 +88,26 @@ def source_sigmas(energy_ev, und_len_m, sigma_e):
 
 DEFAULT_ENERGY_EV = 500.0
 
+# Mirror misalignment (the optics IOC's <mirror>.misalign effects): offsets in
+# the motor's units under reserved keys of the values dict. The mirror sits
+# off by the offset, so the optics see ``reading - offset`` and the best
+# reading is ``nominal + offset``.
+MISALIGN_AXES = ("pitch", "translation", "roll")
+
+
+def misalign_key(element, axis):
+    """The values-dict key of a mirror axis's misalignment offset."""
+    return f"@misalign:{element}:{axis}"
+
+
+def _mirror_input(el, axis, values, fallback):
+    inp = getattr(el, axis)
+    x = _r(inp, values, fallback)
+    key = misalign_key(el.name, axis)
+    if inp is not None and key in values:
+        x = x - inp.sign * inp.scale * float(values[key])
+    return x
+
 
 def resolve(layout, values):
     """Turn input PV values into plain numbers: the source state and one
@@ -101,8 +121,9 @@ def resolve(layout, values):
     for el in layout.elements:
         if el.type == "mirror":
             states.append((
-                _r(el.pitch, values, 0.0), _r(el.translation, values, 0.0),
-                _r(el.roll, values, 0.0), _r(el.focal_x_m, values, INF),
+                _mirror_input(el, "pitch", values, 0.0),
+                _mirror_input(el, "translation", values, 0.0),
+                _mirror_input(el, "roll", values, 0.0), _r(el.focal_x_m, values, INF),
                 _r(el.focal_y_m, values, INF)))
         elif el.type == "slit":
             states.append((
