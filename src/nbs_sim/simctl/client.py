@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import sys
 
 from caproto import ChannelType
 
@@ -90,17 +91,25 @@ def _find_process(table, found):
 class Catalog:
     """The effects of a set of sim processes, read from their manifests."""
 
-    def __init__(self, client, processes=("main",)):
+    def __init__(self, client, processes=("main",), optional=()):
+        """``optional`` processes are skipped, with a warning on stderr,
+        when their manifest doesn't answer (e.g. the optics IOC is down)."""
         self.client = client
-        self.processes = list(dict.fromkeys(processes))
+        wanted = list(dict.fromkeys([*processes, *optional]))
+        self.processes = []
         self.manifests = {}
         self.effects = {}
-        for process in self.processes:
+        for process in wanted:
             pv = manifest_pv(process)
             try:
                 text = client.get(pv)
             except SimCtlError as e:
+                if process in optional and process not in processes:
+                    print(f"nbs-sim-ctl: skipping sim process {process}: {e}",
+                          file=sys.stderr)
+                    continue
                 raise SimCtlError(f"Sim process {process}: {e}") from None
+            self.processes.append(process)
             manifest = json.loads(text)
             self.manifests[process] = manifest
             for entry in manifest["effects"]:

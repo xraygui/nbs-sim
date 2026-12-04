@@ -17,6 +17,8 @@ import json
 import sys
 from datetime import datetime
 
+import numpy as np
+
 from ..effects import PREFIX
 from .client import CAClient, Catalog, SimCtlError, startup_processes
 from .log import InjectionLog
@@ -143,12 +145,84 @@ def cmd_seed(catalog, args, out, log):
     out.write(f"Seeded {', '.join(catalog.processes)} with {args.seed}\n")
 
 
+MISALIGN = ".misalign"
+
+
+def _axis_values(items, what):
+    out = {}
+    for item in items or ():
+        axis, sep, value = item.partition("=")
+        try:
+            out[axis] = float(value)
+        except ValueError:
+            sep = ""
+        if not sep or not axis:
+            raise SimCtlError(f"--{what} takes axis=value, not {item!r}")
+    return out
+
+
+def cmd_misalign(catalog, args, out, log):
+    names = [n for n in catalog.names() if n.endswith(MISALIGN)]
+    if not names:
+        raise SimCtlError("No <mirror>.misalign effects: is the optics IOC running "
+                          "(sim process optics)?")
+    if args.action == "show":
+        shown = False
+        for name in names:
+            live = catalog.read(name)
+            if live["enable"]:
+                shown = True
+                out.write(_describe_live(catalog, name, live) + "\n")
+        if not shown:
+            out.write("No mirror is misaligned\n")
+        return
+    if args.action == "clear":
+        for name in names:
+            zeros = {p["name"]: 0.0 for p in catalog.find(name)["params"]}
+            _change(catalog, log, name, False, zeros, out)
+        return
+    if args.seed is None:
+        raise SimCtlError("misalign random needs --seed")
+    size_over = _axis_values(args.size, "size")
+    cap_over = _axis_values(args.cap, "cap")
+    rng = np.random.default_rng(args.seed)
+    truth = {"seed": args.seed, "offsets": {}, "caps": {}, "sizes": {}}
+    draws = {}
+    for name in names:  # sorted: the same seed gives the same draw
+        entry = catalog.find(name)
+        owner = entry["owner"]
+        params = {}
+        for p in entry["params"]:
+            axis = p["name"]
+            cap = cap_over.get(axis, p["max"])
+            size = size_over.get(axis, None if cap is None else cap / 2)
+            if size is None:
+                raise SimCtlError(f"{name} {axis}: no cap in the layout; give --size {axis}=SIGMA")
+            while True:  # Gaussian, redrawn beyond the cap
+                x = float(rng.normal(0.0, size))
+                if cap is None or abs(x) <= cap:
+                    break
+            params[axis] = x
+            truth["caps"].setdefault(owner, {})[axis] = cap
+            truth["sizes"].setdefault(owner, {})[axis] = size
+        truth["offsets"][owner] = params
+        draws[name] = params
+    for name, params in draws.items():
+        _change(catalog, log, name, True, params, out)
+    if args.save:
+        with open(args.save, "w") as f:
+            json.dump(truth, f, indent=2)
+        out.write(f"Saved the offsets to {args.save}\n")
+
+
 def make_parser():
     parser = argparse.ArgumentParser(
         prog="nbs-sim-ctl", description="Switch nbs-sim effects over Channel Access"
     )
     parser.add_argument("--process", action="append", default=[],
                         help="Also talk to this sim process (repeatable)")
+    parser.add_argument("--optional-process", action="append", default=[],
+                        help="Also talk to this sim process if it answers (repeatable)")
     parser.add_argument("--startup-dir",
                         help="Also talk to the processes named by _process there")
     parser.add_argument("--log", help="Injection log (default: $NBS_SIM_INJECTION_LOG)")
@@ -168,6 +242,15 @@ def make_parser():
     p.add_argument("name")
     p = sub.add_parser("seed", help="Reseed the random number generators")
     p.add_argument("seed", type=int)
+    p = sub.add_parser("misalign", help="Mirror misalignment (optics process): "
+                       "random offsets, show, clear")
+    p.add_argument("action", choices=("random", "show", "clear"))
+    p.add_argument("--seed", type=int, help="random: seed of the draw")
+    p.add_argument("--size", action="append", metavar="AXIS=SIGMA",
+                   help="random: Gaussian sigma for an axis (default: cap / 2)")
+    p.add_argument("--cap", action="append", metavar="AXIS=LIMIT",
+                   help="random: largest |offset| for an axis (default: the layout's cap)")
+    p.add_argument("--save", help="random: write the offsets (the truth) to this JSON file")
     return parser
 
 
@@ -183,7 +266,8 @@ def main(argv=None, out=None, client=None):
     args = make_parser().parse_args(argv)
     log = InjectionLog.open(args.log, source="cli")
     try:
-        catalog = Catalog(client or CAClient(args.timeout), processes_from(args))
+        catalog = Catalog(client or CAClient(args.timeout), processes_from(args),
+                          optional=args.optional_process)
         command = {
             "list": cmd_list, "status": cmd_status, "get": cmd_get,
         }.get(args.command)
@@ -191,7 +275,8 @@ def main(argv=None, out=None, client=None):
             command(catalog, args, out)
         else:
             {"enable": cmd_enable, "disable": cmd_disable, "set": cmd_set,
-             "seed": cmd_seed}[args.command](catalog, args, out, log)
+             "seed": cmd_seed, "misalign": cmd_misalign}[args.command](
+                catalog, args, out, log)
     except SimCtlError as e:
         print(f"nbs-sim-ctl: {e}", file=sys.stderr)
         return 1
