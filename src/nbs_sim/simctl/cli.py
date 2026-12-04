@@ -158,6 +158,8 @@ def _axis_values(items, what):
             sep = ""
         if not sep or not axis:
             raise SimCtlError(f"--{what} takes axis=value, not {item!r}")
+        if not out[axis] > 0:
+            raise SimCtlError(f"--{what} {axis} must be positive, not {value}")
     return out
 
 
@@ -185,6 +187,9 @@ def cmd_misalign(catalog, args, out, log):
         raise SimCtlError("misalign random needs --seed")
     size_over = _axis_values(args.size, "size")
     cap_over = _axis_values(args.cap, "cap")
+    known = {p["name"] for n in names for p in catalog.find(n)["params"]}
+    for axis in sorted((set(size_over) | set(cap_over)) - known):
+        raise SimCtlError(f"No misalign axis {axis!r} (axes: {', '.join(sorted(known))})")
     rng = np.random.default_rng(args.seed)
     truth = {"seed": args.seed, "offsets": {}, "caps": {}, "sizes": {}}
     draws = {}
@@ -195,13 +200,18 @@ def cmd_misalign(catalog, args, out, log):
         for p in entry["params"]:
             axis = p["name"]
             cap = cap_over.get(axis, p["max"])
+            if p["max"] is not None and cap > p["max"]:
+                raise SimCtlError(f"{name} {axis}: --cap {cap} exceeds the layout cap "
+                                  f"{p['max']}, which the IOC enforces")
             size = size_over.get(axis, None if cap is None else cap / 2)
             if size is None:
                 raise SimCtlError(f"{name} {axis}: no cap in the layout; give --size {axis}=SIGMA")
-            while True:  # Gaussian, redrawn beyond the cap
+            for _ in range(10000):  # Gaussian, redrawn beyond the cap
                 x = float(rng.normal(0.0, size))
                 if cap is None or abs(x) <= cap:
                     break
+            else:
+                raise SimCtlError(f"{name} {axis}: cap {cap} is far below the size {size}")
             params[axis] = x
             truth["caps"].setdefault(owner, {})[axis] = cap
             truth["sizes"].setdefault(owner, {})[axis] = size

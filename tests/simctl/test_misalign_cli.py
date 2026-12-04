@@ -120,3 +120,18 @@ def test_optional_process_missing_is_skipped(capsys):
     assert code == 0 and "No effects enabled" in text
     assert "optics" in capsys.readouterr().err
     assert ctl(client, "misalign", "show")[0] == 1  # nothing to misalign
+
+
+@pytest.mark.parametrize("args", [
+    ("--cap", "pitch=2"),        # above the layout cap the IOC clamps to
+    ("--cap", "pitch=0"),        # would never finish redrawing
+    ("--cap", "pitch=-0.1"),
+    ("--size", "pitch=-1"),
+    ("--cap", "pich=0.1"),       # unknown axis
+    ("--size", "pitch=100", "--cap", "pitch=1e-9"),  # cap far below sigma
+])
+def test_random_rejects_bad_caps_and_sizes(args):
+    client = FakeClient()
+    code, _ = ctl(client, "misalign", "random", "--seed", "1", *args)
+    assert code != 0
+    assert not any(pv.endswith("Enable") for pv, _ in client.puts)

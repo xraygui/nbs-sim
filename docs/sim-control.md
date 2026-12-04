@@ -126,7 +126,9 @@ if its manifest answers (a warning otherwise), e.g. the optics IOC's
 `docs/beam-optics.md`, "Mirror misalignment and scoring"): `random` draws
 one Gaussian offset per mirror axis from the seed, in effect-name then axis
 order, redrawn while beyond the cap (the parameter's max, from the layout's
-`misalign_cap`, or `--cap`); sigma is `--size` or half the cap. It writes the
+`misalign_cap`, or a tighter `--cap`: the IOC clamps writes to the layout
+cap, so a larger `--cap` is refused); sigma is `--size` or half the cap.
+Caps and sizes must be positive and name a known axis. It writes the
 parameters, then `Enable`, and `--save` writes `{seed, offsets, caps,
 sizes}` as JSON. `clear` disables every misalign effect and zeroes it. Names are resolved through the manifests; an
 unknown name lists the known ones. Errors name the PV and process. Writes go
