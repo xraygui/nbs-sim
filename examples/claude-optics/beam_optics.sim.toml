@@ -1,0 +1,103 @@
+# Optics layout of the fictional claude beamline (beam-positioning plan,
+# appendix A.7). Every number marked PLACEHOLDER is invented.
+# Units: s in m, mm, mrad, eV.
+#
+# Mirror readbacks: the sim hexapods (nbs_sim.devices.mirrors) serve X/Y/Z in
+# mm and R/P/Yaw in mrad (EGU set on the PVs), so scale = 1 throughout.
+
+[optics]
+version = 1
+backend = "linear"          # "xrt" for ray tracing (pip install xrt)
+n_particles = 4000
+seed = 1
+update_period_s = 0.1
+profile_bins = [64, 64]
+
+[source]
+node = "front_end"
+s = 0.0
+undulator_length_m = 2.0                              # PLACEHOLDER
+energy = { pv = "XF:07ID1-OP{Mono:PGM1-Ax::ENERGY_MON", default = 500 }
+sigma_e = { x_mm = 0.10, xp_mrad = 0.020, y_mm = 0.010, yp_mrad = 0.005 }   # PLACEHOLDER
+
+[[element]]
+name = "fe_slits"
+node = "fe_slits"
+type = "slit"
+s = 20.0                                              # PLACEHOLDER
+# FMBOQuadSlits blade readbacks (motor records); edges in beam-frame mm
+top      = { pv = "XF:07IDA-OP{Slt:FE-Ax:T}Mtr.RBV", default = 5 }
+bottom   = { pv = "XF:07IDA-OP{Slt:FE-Ax:B}Mtr.RBV", default = -5 }
+inboard  = { pv = "XF:07IDA-OP{Slt:FE-Ax:I}Mtr.RBV", default = -5 }
+outboard = { pv = "XF:07IDA-OP{Slt:FE-Ax:O}Mtr.RBV", default = 5 }
+
+[[element]]
+name = "m1"
+node = "m1"
+type = "mirror"
+s = 25.0                                              # PLACEHOLDER
+plane = "x"                                           # deflects horizontally
+side = 1                                              # toward +x (outboard)
+theta_mrad = 26.0                                     # PLACEHOLDER (~1.5 deg)
+length_mm = 500.0                                     # PLACEHOLDER
+width_mm = 40.0                                       # PLACEHOLDER
+pitch       = { pv = "XF:07IDA-OP{Mir:M1-Ax:P}Mtr_MON", units = "mrad" }
+translation = { pv = "XF:07IDA-OP{Mir:M1-Ax:X}Mtr_MON", units = "mm" }
+roll        = { pv = "XF:07IDA-OP{Mir:M1-Ax:R}Mtr_MON", units = "mrad" }
+
+[[element]]
+name = "fs1"
+node = "fs1"
+type = "screen"
+s = 30.0                                              # PLACEHOLDER
+inserted = { pv = "NBS_SIM:fs1:In-Sts", eq = 1 }
+extent_mm = [-10.0, 10.0, -10.0, 10.0]
+blur_mm = 0.05
+
+[[element]]
+name = "mono_aperture"
+node = "mono"
+type = "aperture"
+s = 35.0                                              # PLACEHOLDER
+shape = "rect"
+half_x_mm = 15.0
+half_y_mm = 5.0
+
+[[element]]
+name = "eslit"             # exit slit: its gap ramp (sim ExitSlit) as a uniform
+node = "mono"              # factor, so cameras downstream see it
+type = "attenuator"
+s = 41.9
+transmission = { pv = "NBS_SIM:eslit:transmission" }
+
+[[element]]
+name = "m3"
+node = "m3"
+type = "mirror"
+s = 45.0                                              # PLACEHOLDER
+plane = "x"
+side = 1
+theta_mrad = 26.0                                     # PLACEHOLDER
+length_mm = 300.0                                     # PLACEHOLDER
+width_mm = 30.0                                       # PLACEHOLDER
+focal_x_m = 4.5                                       # 1/f = 1/45 + 1/5: focus at the sample
+focal_y_m = 4.5
+pitch       = { pv = "XF:07ID1-OP{Mir:M3ABC-Ax:P}Mtr_MON", units = "mrad" }
+translation = { pv = "XF:07ID1-OP{Mir:M3ABC-Ax:Y}Mtr_MON", units = "mm" }
+# M3 X selects the branch in the beam map, so it isn't the normal
+# translation here; which hexapod axis is normal to M3's surface is open.
+
+[[element]]
+name = "fs_es"
+node = "fs_es"
+type = "screen"
+s = 49.5                                              # PLACEHOLDER
+inserted = { pv = "NBS_SIM:fs_es:In-Sts", eq = 1 }
+extent_mm = [-2.0, 2.0, -2.0, 2.0]
+
+[[element]]
+name = "sample"
+node = "es_chamber"
+type = "marker"
+s = 50.0
+rays = true                 # NBS_OPTICS:sample:Rays, for the sim manipulator

@@ -1,6 +1,7 @@
 from caproto.server import PVGroup, pvproperty
 import asyncio
 import numpy as np
+from ..effects import Effect, Param
 from caproto.ioc_examples.fake_motor_record import (
     broadcast_precision_to_fields,
     motor_record_simulator,
@@ -8,7 +9,7 @@ from caproto.ioc_examples.fake_motor_record import (
 
 
 async def enhanced_motor_record_simulator(
-    instance, async_lib, defaults=None, tick_rate_hz=10.0
+    instance, async_lib, defaults=None, tick_rate_hz=10.0, motor=None
 ):
     """
     An enhanced motor record simulator with proper acceleration support.
@@ -25,6 +26,10 @@ async def enhanced_motor_record_simulator(
 
     tick_rate_hz : float, optional
         Update rate in Hz.
+
+    motor : FakeMotor, optional
+        Owner of the ``stall`` effect, which stops moves short of the
+        target, and of ``encoder_offset``, whose true position it tracks.
     """
     if defaults is None:
         defaults = dict(
@@ -56,13 +61,21 @@ async def enhanced_motor_record_simulator(
     await fields.user_low_limit.write(defaults["user_limits"][0])
     await fields.user_high_limit.write(defaults["user_limits"][1])
 
+    stall = motor.stall_effect if motor is not None else None
+    # A move that stalled short of this target isn't retried until a new one
+    stalled_target = None
+
     while True:
         dwell = 1.0 / tick_rate_hz
         target_pos = instance.value
         current_pos = fields.user_readback_value.value
         diff = target_pos - current_pos
+        if motor is not None:
+            await motor.sync_true_position()
+        if have_new_position:
+            stalled_target = None
 
-        if abs(diff) < 1e-9 and not have_new_position:
+        if (abs(diff) < 1e-9 or target_pos == stalled_target) and not have_new_position:
             if fields.stop.value != 0:
                 await fields.stop.write(0)
             await async_lib.library.sleep(dwell)
@@ -118,7 +131,33 @@ async def enhanced_motor_record_simulator(
         print(
             f"num_steps: {num_steps}, step_size: {step_size}, resolution: {resolution}, time_to_full_velocity: {time_to_full_velocity}, max_velocity: {max_velocity}, total_time: {total_time}, diff: {diff}"
         )
+        # A stall on at the start stops the move after this many steps; one
+        # switched on mid-move stops it where it is
+        stall_steps = None
+        if stall is not None and stall.enabled:
+            stall_steps = int(num_steps * stall.get("fraction"))
+        stalled = False
         for step in range(num_steps):
+            if stall is not None and stall.enabled:
+                if stall_steps is None:
+                    stall_steps = step
+                if step >= stall_steps:
+                    have_new_position = False
+                    result = await _stall(fields, stall, motor, dwell, async_lib,
+                                          lambda: have_new_position)
+                    if result == "resume":
+                        stall_steps = None
+                    else:
+                        if result == "stop":
+                            await instance.write(current_pos)
+                            # That write isn't a new target to move to
+                            have_new_position = False
+                        elif result == "end":
+                            stalled_target = target_pos
+                        stalled = True
+                        break
+            else:
+                stall_steps = None
             if fields.stop.value != 0:
                 await fields.stop.write(0)
                 await instance.write(current_pos)
@@ -150,6 +189,8 @@ async def enhanced_motor_record_simulator(
             await fields.user_readback_value.write(current_pos)
             await fields.dial_readback_value.write(current_pos)
             await fields.raw_readback_value.write(raw_readback)
+            if motor is not None:
+                await motor.sync_true_position()
 
             await async_lib.library.sleep(dwell)
         else:
@@ -160,11 +201,39 @@ async def enhanced_motor_record_simulator(
 
         await fields.motor_is_moving.write(0)
         await fields.done_moving_to_value.write(1)
-        have_new_position = False
+        if not (stalled and have_new_position):
+            have_new_position = False
+
+
+async def _stall(fields, stall, motor, dwell, async_lib, new_position):
+    """
+    Hold a stalled move. Returns "end" (the move ends short of its target),
+    "stop" (STOP was pressed), "new" (a new target was written) or "resume"
+    (the stall was switched off, so the move goes on).
+    """
+    if not stall.get("hang"):
+        return "end"
+    # The motor keeps saying it is moving and gets nowhere
+    while stall.enabled and stall.get("hang"):
+        if fields.stop.value != 0:
+            await fields.stop.write(0)
+            return "stop"
+        if fields.stop_pause_move_go.value == "Stop":
+            return "stop"
+        if new_position():
+            return "new"
+        await async_lib.library.sleep(dwell)
+    return "resume" if not stall.enabled else "end"
 
 
 class FakeMotor(PVGroup):
-    """Standard EPICS Motor Record simulation."""
+    """
+    Standard EPICS Motor Record simulation.
+
+    Effects: ``stall`` stops moves short of their target, and
+    ``encoder_offset`` silently offsets the readback from the true position
+    (``true_position``), which is what sim physics should use.
+    """
 
     motor = pvproperty(value=0.0, name="", record="motor", precision=3)
 
@@ -194,6 +263,40 @@ class FakeMotor(PVGroup):
             "user_limits": user_limits,
             "settling_time": settling_time,
         }
+        self.stall_effect = Effect(
+            "stall",
+            "Moves stop short of the target",
+            params=[
+                Param("fraction", 0, "", "Fraction of each move made before "
+                      "stalling (0: no motion)", min=0, max=1),
+                Param("hang", 0, "", "1: the motor reports moving (DMOV=0) until "
+                      "stopped, given a new target, or the stall is disabled; "
+                      "0: the move ends short of the target", min=0, max=1),
+            ],
+        )
+        self.encoder_effect = Effect(
+            "encoder_offset",
+            "Silent loss of encoder position: the readback is offset from the "
+            "true position",
+            params=[Param("offset", 0, "EGU", "Readback minus true position")],
+            state_units="EGU",
+            state_description="True position",
+            on_change=lambda effect, changed: self.sync_true_position(),
+        )
+        self.sim_effects = [self.stall_effect, self.encoder_effect]
+
+    def true_position(self):
+        """Where the motor really is: the readback, less any encoder offset."""
+        rbv = self.motor.field_inst.user_readback_value.value
+        if self.encoder_effect.enabled:
+            return rbv - self.encoder_effect.get("offset")
+        return rbv
+
+    async def sync_true_position(self):
+        """Update encoder_offset's state, if it changed."""
+        true = self.true_position()
+        if self.encoder_effect.state != true:
+            await self.encoder_effect.set_state(true)
 
     @motor.startup
     async def motor(self, instance, async_lib):
@@ -204,6 +307,7 @@ class FakeMotor(PVGroup):
             async_lib,
             self.defaults,
             tick_rate_hz=self.tick_rate_hz,
+            motor=self,
         )
 
 
@@ -276,7 +380,8 @@ class FakePositioner(PVGroup):
         # Cancel any existing motion
         if self._move_task is not None and not self._move_task.done():
             self._move_task.cancel()
-            await self.moving.write(0)
+            if hasattr(self, "moving"):
+                await self.moving.write(0)
             try:
                 await self._move_task
             except asyncio.CancelledError:
@@ -318,10 +423,22 @@ class DelayedFakePositioner(FakePositioner):
         super().__init__(prefix, *args, **kwargs)
         self._pending_setpoint = self.initial_value
 
-    @FakePositioner.setpoint.putter
+    # A setpoint of its own: decorating FakePositioner.setpoint.putter here
+    # would replace the putter on the base class's pvproperty, and every plain
+    # FakePositioner would then store setpoints without ever moving.
+    setpoint = pvproperty(name="-SP", value=0)
+
+    @setpoint.startup
+    async def setpoint(self, instance, async_lib):
+        await instance.write(self.initial_value)
+        await self.readback.write(self.initial_value)
+
+    @setpoint.putter
     async def setpoint(self, instance, value):
         """Store the setpoint without starting motion."""
-        # Check limits
+        return self._store_setpoint(value)
+
+    def _store_setpoint(self, value):
         if not (self.low_limit <= value <= self.high_limit):
             raise ValueError(
                 f"Value {value} outside limits [{self.low_limit}, "
@@ -334,7 +451,8 @@ class DelayedFakePositioner(FakePositioner):
         """Start motion to the pending setpoint."""
         if self._move_task is not None and not self._move_task.done():
             self._move_task.cancel()
-            await self.moving.write(0)
+            if hasattr(self, "moving"):
+                await self.moving.write(0)
             try:
                 await self._move_task
             except asyncio.CancelledError:

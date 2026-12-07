@@ -1,0 +1,70 @@
+# Beam map of the simulated "claude" beamline (claude-pods startup/beam_map.toml
+# as of 2026-11-21) plus front-end slits and two screens (beam-positioning plan
+# appendix A.5), for the optics example and tests.
+
+[map]
+name = "claude"
+prefix = "NBS_MAP:"
+desc = "Simulated soft X-ray NEXAFS beamline with one endstation"
+
+[beam]
+on_when = { pv = "NBS_SIM:Real-I", gt = 1 }
+
+[nodes.front_end]
+desc = "Front-end photon shutter, controlled by the facility."
+blocked_when = { pv = "NBS_SIM:fe_shutter:Pos-Sts", ne = 0 }
+
+[nodes.fe_slits]
+upstream = "front_end"
+desc = "Front-end four-blade slits."
+
+[nodes.m1]
+upstream = "fe_slits"
+desc = "M1 deflecting mirror."
+
+[nodes.fs1]
+upstream = "m1"
+desc = "Fluorescent screen after M1, imaged by a camera; blocks the beam when in."
+blocked_when = { pv = "NBS_SIM:fs1:In-Sts", eq = 1 }
+
+[nodes.mono]
+upstream = "fs1"
+desc = "Monochromator."
+
+[nodes.gv_mono]
+upstream = "mono"
+desc = "Gate valve after the mono, closed by the EPS above 1e-8 Torr."
+blocked_when = { pv = "NBS_SIM:gv_mono:Pos-Sts", ne = 0 }
+
+[nodes.m3]
+upstream = "gv_mono"
+desc = "M3 mirror. Its X position picks which branch gets beam."
+
+[nodes.branch_es]
+upstream = "m3"
+desc = "Branch to the claude endstation."
+selected_when = { pv = "XF:07ID1-OP{Mir:M3ABC-Ax:X}Mtr_MON", between = [-1, 1] }
+
+[nodes.branch_other]
+upstream = "m3"
+desc = "Branch B, to another endstation; not simulated."
+selected_when = { pv = "XF:07ID1-OP{Mir:M3ABC-Ax:X}Mtr_MON", between = [5, 15] }
+
+[nodes.psh7]
+upstream = "branch_es"
+desc = "Endstation photon shutter, staff controlled."
+blocked_when = { pv = "NBS_SIM:psh7:Pos-Sts", ne = 0 }
+
+[nodes.gv_es]
+upstream = "psh7"
+desc = "Gate valve in front of the endstation chamber, closed by the EPS above 1e-6 Torr."
+blocked_when = { pv = "NBS_SIM:gv_es:Pos-Sts", ne = 0 }
+
+[nodes.fs_es]
+upstream = "gv_es"
+desc = "Screen in front of the sample position; blocks the beam when in."
+blocked_when = { pv = "NBS_SIM:fs_es:In-Sts", eq = 1 }
+
+[nodes.es_chamber]
+upstream = "fs_es"
+desc = "Endstation chamber with the i0 and sample current detectors."

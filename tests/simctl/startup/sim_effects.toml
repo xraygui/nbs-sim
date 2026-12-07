@@ -1,0 +1,5 @@
+# Presets for scenarios; no top-level preset, so the sim starts at defaults.
+[presets.clean]
+
+[presets.leaky-endstation]
+"es_pressure.leak" = { enable = true, pressure = 5e-6 }

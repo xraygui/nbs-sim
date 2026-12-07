@@ -18,6 +18,8 @@ import pickle
 from os.path import exists
 from scipy.stats import poisson, norm
 
+from ..sdk import start_beam
+
 
 class MCASIM(PVGroup):
     """
@@ -38,6 +40,7 @@ class MCASIM(PVGroup):
     CENTERS = pvproperty(value=np.zeros(MAXBINS, dtype=float), dtype=float)
     COUNT_TIME = pvproperty(value=1.0, record="ai", doc="ROI Count Time")
     ACQUIRE = pvproperty(value=0, doc="ACQUIRE")
+    MULTIPLIER = pvproperty(value=1.0, record="ai", doc="Signal Multiplier")
     LOAD_CAL = pvproperty(value=0)
 
     def __init__(self, prefix, *args, parent=None, **kwargs):
@@ -94,9 +97,10 @@ class MCASIM(PVGroup):
                 self.ACQUIRE.value != 0
                 and self._start_ts + self.COUNT_TIME.value < time.time()
             ):
+                beam = start_beam(self)
                 overlap = self.parent.distance_func(transmission=False)
-                energy = self.parent.energy.value
-                intensity = self.parent.intensity_func() * self.parent.yspl(energy)
+                energy = beam.energy()
+                intensity = beam.flux() * self.parent.yspl(energy) * self.MULTIPLIER.value
                 counts = poisson.rvs(
                     overlap
                     * intensity

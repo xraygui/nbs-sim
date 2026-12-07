@@ -1,0 +1,8 @@
+[loaders]
+"ophScalar" = "nbs_sim.devices.detectors.GenericDetector"
+"EPS_Shutter" = "nbs_sim.devices.shutters.SSTShutter"
+
+[devices]
+i0 = { kind = "i0" }
+ring_current = { _target = "nbs_sim.devices.signals.RingCurrent" }
+es_pressure = { _target = "nbs_sim.devices.vacuum.VacuumGauge", prefix = "T_SIM:es_pressure:", base = 1e-8 }

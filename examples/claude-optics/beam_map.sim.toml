@@ -1,0 +1,22 @@
+# Sim overlay (claude-pods startup/beam_map.sim.toml as of 2026-11-21).
+
+[beam]
+flux = { pv = "NBS_SIM:Real-I" }   # sim ring current (mA); 0 after a dump
+
+# Geometric clipping from nbs-optics-ioc (beam_optics.sim.toml). Without the
+# optics IOC these PVs are disconnected, which sim mode ignores (1).
+[nodes.fe_slits]
+transmission = { pv = "NBS_OPTICS:fe_slits:Transmission" }
+
+[nodes.m1]
+transmission = { pv = "NBS_OPTICS:m1:Transmission" }
+
+[nodes.m3]
+transmission = { pv = "NBS_OPTICS:m3:Transmission" }
+
+[nodes.mono]
+# The mono aperture's clipping and the exit slit's ramp (an attenuator element
+# in the layout, so the rays carry it too).
+transmission = { pv = "NBS_OPTICS:mono:Transmission" }
+energy = { pv = "XF:07ID1-OP{Mono:PGM1-Ax::ENERGY_MON" }
+bandwidth = { pv = "NBS_SIM:eslit:Resolution" }

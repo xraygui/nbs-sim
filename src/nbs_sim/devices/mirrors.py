@@ -8,22 +8,52 @@ from .motors import DelayedFakePositioner, FakePositioner
 import asyncio
 
 
-class MirrorAxis(FakePositioner):
-    """
-    Mirror axis with appropriate PV names.
-    """
-
-    setpoint = pvproperty(name="}Mtr_SP", value=0)
-    readback = pvproperty(name="}Mtr_MON", value=0, read_only=True)
+LINEAR_UNITS = "mm"
+ANGULAR_UNITS = "mrad"
 
 
-class FMBMirrorAxis(DelayedFakePositioner):
-    """
-    FMB mirror axis with appropriate PV names.
-    """
+def _axis_class(base, name, sp_suffix, units):
+    """A mirror axis with float setpoint/readback PVs in ``units``.
 
-    setpoint = pvproperty(name="}Mtr_POS_SP", value=0)
-    readback = pvproperty(name="}Mtr_MON", value=0, read_only=True)
+    Redefining ``setpoint`` drops the base class's startup hook and putter
+    (caproto attaches them to the pvproperty object), so they're re-attached
+    here: without them the setpoint was an integer PV and moves went
+    nowhere.
+    """
+    delayed = issubclass(base, DelayedFakePositioner)
+
+    class Axis(base):
+        setpoint = pvproperty(name=sp_suffix, value=0.0, precision=4, units=units)
+        readback = pvproperty(
+            name="}Mtr_MON", value=0.0, read_only=True, precision=4, units=units
+        )
+
+        @setpoint.startup
+        async def setpoint(self, instance, async_lib):
+            await instance.write(float(self.initial_value))
+            await self.readback.write(float(self.initial_value))
+
+        @setpoint.putter
+        async def setpoint(self, instance, value):
+            if delayed:
+                return self._store_setpoint(value)
+            return await FakePositioner.setpoint.pvspec.put(self, instance, value)
+
+    Axis.__name__ = Axis.__qualname__ = name
+    Axis.__doc__ = f"Mirror axis in {units} ({base.__name__})."
+    return Axis
+
+
+MirrorAxis = _axis_class(FakePositioner, "MirrorAxis", "}Mtr_SP", LINEAR_UNITS)
+MirrorAngleAxis = _axis_class(
+    FakePositioner, "MirrorAngleAxis", "}Mtr_SP", ANGULAR_UNITS
+)
+FMBMirrorAxis = _axis_class(
+    DelayedFakePositioner, "FMBMirrorAxis", "}Mtr_POS_SP", LINEAR_UNITS
+)
+FMBMirrorAngleAxis = _axis_class(
+    DelayedFakePositioner, "FMBMirrorAngleAxis", "}Mtr_POS_SP", ANGULAR_UNITS
+)
 
 
 class HexapodMirror(PVGroup):
@@ -34,9 +64,9 @@ class HexapodMirror(PVGroup):
     x = SubGroup(MirrorAxis, prefix="X")
     y = SubGroup(MirrorAxis, prefix="Y")
     z = SubGroup(MirrorAxis, prefix="Z")
-    roll = SubGroup(MirrorAxis, prefix="R")
-    pitch = SubGroup(MirrorAxis, prefix="P")
-    yaw = SubGroup(MirrorAxis, prefix="Yaw")
+    roll = SubGroup(MirrorAngleAxis, prefix="R")
+    pitch = SubGroup(MirrorAngleAxis, prefix="P")
+    yaw = SubGroup(MirrorAngleAxis, prefix="Yaw")
 
     def __init__(self, prefix, *, parent=None, **kwargs):
         super().__init__(prefix, parent=parent)
@@ -56,25 +86,41 @@ class FMBHexapodMirror(PVGroup):
     x = SubGroup(FMBMirrorAxis, prefix="-Ax:X")
     y = SubGroup(FMBMirrorAxis, prefix="-Ax:Y")
     z = SubGroup(FMBMirrorAxis, prefix="-Ax:Z")
-    roll = SubGroup(FMBMirrorAxis, prefix="-Ax:R")
-    pitch = SubGroup(FMBMirrorAxis, prefix="-Ax:P")
-    yaw = SubGroup(FMBMirrorAxis, prefix="-Ax:Yaw")
+    roll = SubGroup(FMBMirrorAngleAxis, prefix="-Ax:R")
+    pitch = SubGroup(FMBMirrorAngleAxis, prefix="-Ax:P")
+    yaw = SubGroup(FMBMirrorAngleAxis, prefix="-Ax:Yaw")
 
     def __init__(self, prefix, *, parent=None, **kwargs):
         super().__init__(prefix, parent=parent)
+        self._busy_task = None
 
     @move_cmd.putter
     async def move_cmd(self, instance, value):
         """Process a move command by moving all axes."""
         if value == 1:
+            # A previous move's waiter must not clear BUSY_STS for this one:
+            # stop it before the new motions cancel the old ones
+            if self._busy_task is not None and not self._busy_task.done():
+                self._busy_task.cancel()
+                try:
+                    await self._busy_task
+                except asyncio.CancelledError:
+                    pass
             await self.busy.write(1)
-            # Start all moves
+            # start_motion returns each axis's move task: BUSY_STS stays 1
+            # until they all land (sst_base's axes are done on BUSY_STS 0).
+            # Wait in the background, so the MOVE_CMD put returns at once.
             axes = [self.x, self.y, self.z, self.roll, self.pitch, self.yaw]
-            tasks = [axis.start_motion() for axis in axes]
-            # Wait for all moves to complete
-            await asyncio.gather(*tasks)
-            await self.busy.write(0)
+            moves = [await axis.start_motion() for axis in axes]
+            self._busy_task = asyncio.ensure_future(self._clear_busy_after(moves))
         return value
+
+    async def _clear_busy_after(self, moves):
+        try:
+            await asyncio.gather(*moves, return_exceptions=True)
+        except asyncio.CancelledError:
+            return  # a newer move owns BUSY_STS now
+        await self.busy.write(0)
 
     @stop_cmd.putter
     async def stop_cmd(self, instance, value):
