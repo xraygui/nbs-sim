@@ -38,7 +38,7 @@ A live input is ``{ pv, scale, sign, nominal, default }`` or a fixed
 disconnected or unknown.
 
 Units: ``s`` in m along the nominal beam, transverse positions in mm, angles
-in mrad, energy in eV. See docs/beam-optics.md for the frame conventions.
+in mrad, energy in eV. Frame: z downstream, y up, x outboard.
 """
 
 from __future__ import annotations
@@ -411,7 +411,7 @@ def parse_layout(data, bmap=None, path=None):
 
 def validate(layout, bmap):
     """Check the layout against a beam map: nodes exist and lie on one path,
-    in beam order (v1 traces a single path; see docs/beam-optics.md)."""
+    in beam order (v1 traces a single path)."""
     nodes = [layout.source.node] + [e.node for e in layout.elements]
     for n in nodes:
         if n not in bmap.nodes:

@@ -113,9 +113,7 @@ nbs-sim-ctl disable es_pressure.leak
 nbs-sim-scenario run my-scenario.toml --log injections.jsonl
 ```
 
-See [docs/sim-control.md](docs/sim-control.md) for the effects, PVs, file
-formats and how to add an effect, and [examples/](examples/) for an effects
-file and a scenario.
+See [examples/](examples/) for an effects file and a scenario.
 
 ## How it works
 

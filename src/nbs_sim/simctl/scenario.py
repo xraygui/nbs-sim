@@ -9,7 +9,7 @@ running sim.
 
 A scenario is TOML: a ``[scenario]`` table and ``[[step]]`` tables, each with
 one trigger (``at``, ``after`` or ``when``) and a ``set`` of effect changes
-and/or a ``put`` of raw PV writes. See docs/sim-control.md.
+and/or a ``put`` of raw PV writes.
 """
 
 import argparse

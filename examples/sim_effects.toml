@@ -1,5 +1,5 @@
 # Starting state of the sim effects: copy to the startup dir as
-# sim_effects.toml. See docs/sim-control.md.
+# sim_effects.toml.
 #
 # Order, last wins: code defaults, the preset (--effects-preset or
 # NBS_SIM_EFFECTS_PRESET, else `preset` below), then [effects].

@@ -2,3 +2,6 @@
 __pycache__
 *.pyc
 *egg-info
+# Local design notes and benchmark results (kept on disk, not in git)
+docs/
+examples/xrt-optics/results/

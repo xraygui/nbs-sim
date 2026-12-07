@@ -3,7 +3,7 @@ Linear macro-particle backend: (x, x', y, y') per particle, mm and mrad,
 through drifts, flat-mirror maps, thin lenses, hard apertures and uniform
 attenuators.
 
-Frame and signs (docs/beam-optics.md, "Conventions"): z downstream, y up, x
+Frame and signs: z downstream, y up, x
 outboard. A mirror deflects in ``plane`` toward ``side`` (+1: toward +u) by
 2 theta, and the outgoing frame is the incoming one rotated with the beam.
 In that frame a mirror acts on its plane's coordinate u as

@@ -16,8 +16,6 @@ plus ``SIMCTL:<process>:Manifest`` (JSON listing every effect) and
 ``SIMCTL:<process>:Seed`` (write to reseed the random number generators).
 Owners of effects on a device's subgroups have dots (``manipulator.x``);
 their PVs use ``:`` instead, since EPICS reads a ``.`` as a field.
-
-See docs/sim-control.md for the full contract.
 """
 
 import inspect

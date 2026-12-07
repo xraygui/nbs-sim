@@ -1,6 +1,6 @@
 # Optics layout of the fictional claude beamline (beam-positioning plan,
-# appendix A.7). Every number marked PLACEHOLDER is invented; see
-# docs/beam-optics.md. Units: s in m, mm, mrad, eV.
+# appendix A.7). Every number marked PLACEHOLDER is invented.
+# Units: s in m, mm, mrad, eV.
 #
 # Mirror readbacks: the sim hexapods (nbs_sim.devices.mirrors) serve X/Y/Z in
 # mm and R/P/Yaw in mrad (EGU set on the PVs), so scale = 1 throughout.
