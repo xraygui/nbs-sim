@@ -116,3 +116,33 @@ def test_fmb_busy_survives_a_new_move_mid_move(mirror_ioc, ca):
             break
         time.sleep(0.02)
     assert m == pytest.approx(-0.6)
+
+
+def test_mirror_and_slits_start_where_sim_conf_says(mirror_ioc, ca):
+    """positions= (sim_conf.toml [devices]) sets where axes and blades start,
+    so the sim can start at the beamline's aligned values; user_limits= lets
+    the bottom and inboard blades sit below 0."""
+    p, x, y, top, bot, inb, outb, llm = ca.get_pvs(
+        "TEST:{Mir:M4-Ax:P}Mtr_MON", "TEST:{Mir:M4-Ax:X}Mtr_MON", "TEST:{Mir:M4-Ax:Y}Mtr_MON",
+        "TEST:{Slt:01-Ax:T}Mtr.RBV", "TEST:{Slt:01-Ax:B}Mtr.RBV", "TEST:{Slt:01-Ax:I}Mtr.RBV",
+        "TEST:{Slt:01-Ax:O}Mtr.RBV", "TEST:{Slt:01-Ax:B}Mtr.LLM", timeout=5)
+    for pv, want in ((p, 2.504), (x, 27.4), (y, 0.0), (top, 5), (bot, -5), (inb, -4), (outb, 4),
+                     (llm, -15)):
+        assert wait_for(lambda: pv.read(timeout=1).data[0] == pytest.approx(want)), (pv, want)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: FMBHexapodMirror(M1, positions={"tilt": 1}),
+    lambda: HexapodMirror(M1, positions={"pitch": 1, "Roll": 2}),
+])
+def test_unknown_mirror_axis_is_refused(make):
+    with pytest.raises(ValueError, match="axis"):
+        make()
+
+
+def test_unknown_slit_blade_is_refused():
+    from nbs_sim.devices.slits import QuadSlits, QuadSlitsLimitFactory
+    with pytest.raises(ValueError, match="blade"):
+        QuadSlits("TEST:{Slt:02-Ax:", positions={"left": 1})
+    with pytest.raises(ValueError, match="user_limits"):
+        QuadSlitsLimitFactory("TEST:{Slt:03-Ax:", user_limits=[1, 2, 3])

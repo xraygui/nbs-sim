@@ -44,6 +44,24 @@ def _axis_class(base, name, sp_suffix, units):
     return Axis
 
 
+AXES = ("x", "y", "z", "roll", "pitch", "yaw")
+
+
+def set_start_positions(group, positions, names, what):
+    """Start each named subgroup of ``group`` at ``positions[name]``.
+
+    The positions come from sim_conf.toml [devices], e.g. ``mir1 = {
+    positions = { pitch = 0.0, x = 1.0 } }``, so a sim mirror (or slit) can
+    start where the beamline's sits when aligned. Axes not named start at 0.
+    """
+    unknown = set(positions or {}) - set(names)
+    if unknown:
+        raise ValueError(f"{group.prefix}: no {what} {', '.join(sorted(unknown))} "
+                         f"(the {what}s are {', '.join(names)})")
+    for name, value in (positions or {}).items():
+        getattr(group, name).initial_value = float(value)
+
+
 MirrorAxis = _axis_class(FakePositioner, "MirrorAxis", "}Mtr_SP", LINEAR_UNITS)
 MirrorAngleAxis = _axis_class(
     FakePositioner, "MirrorAngleAxis", "}Mtr_SP", ANGULAR_UNITS
@@ -68,8 +86,9 @@ class HexapodMirror(PVGroup):
     pitch = SubGroup(MirrorAngleAxis, prefix="P")
     yaw = SubGroup(MirrorAngleAxis, prefix="Yaw")
 
-    def __init__(self, prefix, *, parent=None, **kwargs):
+    def __init__(self, prefix, *, parent=None, positions=None, **kwargs):
         super().__init__(prefix, parent=parent)
+        set_start_positions(self, positions, AXES, "axis")
 
 
 class FMBHexapodMirror(PVGroup):
@@ -90,8 +109,9 @@ class FMBHexapodMirror(PVGroup):
     pitch = SubGroup(FMBMirrorAngleAxis, prefix="-Ax:P")
     yaw = SubGroup(FMBMirrorAngleAxis, prefix="-Ax:Yaw")
 
-    def __init__(self, prefix, *, parent=None, **kwargs):
+    def __init__(self, prefix, *, parent=None, positions=None, **kwargs):
         super().__init__(prefix, parent=parent)
+        set_start_positions(self, positions, AXES, "axis")
         self._busy_task = None
 
     @move_cmd.putter

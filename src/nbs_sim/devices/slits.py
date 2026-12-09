@@ -1,5 +1,6 @@
 from caproto.server import PVGroup, SubGroup, pvproperty
 from .motors import FakeFMBOMotor, FakeMotor
+from .mirrors import set_start_positions
 import numpy as np
 
 
@@ -18,8 +19,21 @@ class BaseQuadSlits(PVGroup):
         doc="Total beam transmission through slits",
     )
 
-    def __init__(self, prefix, *, parent=None, **kwargs):
+    BLADES = ("top", "bottom", "inboard", "outboard")
+
+    def __init__(self, prefix, *, parent=None, positions=None, user_limits=None, **kwargs):
+        """``positions`` ({blade: mm}) sets where blades start, and
+        ``user_limits`` ([low, high] mm) every blade's limits, both from
+        sim_conf.toml [devices]: blades otherwise start at 0 (closed) with
+        the motor default limits (0, 100), which keep bottom and inboard
+        blades from opening below the beam axis."""
         super().__init__(prefix, parent=parent)
+        set_start_positions(self, positions, self.BLADES, "blade")
+        if user_limits is not None:
+            if len(user_limits) != 2:
+                raise ValueError(f"{prefix}: user_limits must be [low, high]")
+            for blade in self.BLADES:
+                getattr(self, blade).defaults["user_limits"] = tuple(float(v) for v in user_limits)
         # Parameters for transmission calculation
         self.min_opening = 0.1  # mm, minimum opening for any transmission
         self.max_opening = 5.0  # mm, opening for maximum transmission
