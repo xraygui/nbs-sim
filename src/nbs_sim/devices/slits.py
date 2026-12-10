@@ -247,16 +247,29 @@ class ExitSlit(FakeMotor):
     """
     Monochromator exit slit that sets both flux and energy resolution.
 
-    The motor is the slit gap in µm. Transmission rises linearly with the gap
-    up to ``saturation_gap`` (the source image size), then stays at 1. The
-    energy resolution (FWHM, eV) of a grating mono grows with the gap and with
-    the square of the photon energy::
+    The gap is ``gap_scale`` times the motor position (default 1: the motor
+    is the gap; slit C reads -2 x gap, so ``gap_scale = -0.5``), in whatever
+    length unit the constants use (µm by default). Transmission rises
+    linearly with the gap up to ``saturation_gap`` (the source image size),
+    then stays at 1. The energy resolution (FWHM, eV) of a grating mono grows
+    with the gap and with the square of the photon energy::
 
         dE = sqrt((dispersion * gap * (E / ref_energy)**2)**2 + floor**2)
 
-    ``dispersion`` is eV per µm of gap at ``ref_energy``. The beamline
-    convolves sample spectra with a Gaussian of this width, and the current
-    value is served on the ``Resolution`` PV.
+    ``dispersion`` is eV per unit gap at ``ref_energy``.
+
+    With ``gratings`` (grating name -> ``{"dispersion": ...}``) and the
+    grating currently selected in the sim mono (``grating_attr`` on the
+    beamline, by default ``energy.mono.gratingx.readback``) among them, the
+    slit's own width adds to the source image at the slit (``image``, same
+    unit as the gap) and the whole width scales with energy::
+
+        dE = dispersion[grating] * hypot(gap, image) * (E / ref_energy)**2
+
+    An unknown grating, or no beamline, falls back to the formula above.
+
+    The beamline convolves sample spectra with a Gaussian of this width, and
+    the current value is served on the ``Resolution`` PV.
     """
 
     transmission = pvproperty(
@@ -279,6 +292,10 @@ class ExitSlit(FakeMotor):
         ref_energy=285.0,
         floor=0.02,
         saturation_gap=200.0,
+        gap_scale=1.0,
+        gratings=None,
+        image=0.0,
+        grating_attr="energy.mono.gratingx.readback",
         velocity=50,
         precision=1,
         user_limits=(5, 500),
@@ -299,14 +316,35 @@ class ExitSlit(FakeMotor):
         self.ref_energy = ref_energy
         self.floor = floor
         self.saturation_gap = saturation_gap
+        self.gap_scale = gap_scale
+        self.gratings = dict(gratings or {})
+        self.image = image
+        self.grating_attr = grating_attr
         self._beamline = parent
 
     def gap(self):
-        return max(self.true_position(), 0.0)
+        return max(self.gap_scale * self.true_position(), 0.0)
+
+    def grating(self):
+        """The grating selected in the sim mono, or None if it can't be read."""
+        obj = self._beamline
+        if obj is None:
+            return None
+        for name in self.grating_attr.split("."):
+            obj = getattr(obj, name, None)
+            if obj is None:
+                return None
+        value = getattr(obj, "value", None)
+        return None if value is None else str(value)
 
     def resolution(self, energy):
-        """Energy resolution (FWHM, eV) at ``energy`` for the current gap."""
-        width = self.dispersion * self.gap() * (energy / self.ref_energy) ** 2
+        """Energy resolution (FWHM, eV) at ``energy`` for the current gap and grating."""
+        scale = (energy / self.ref_energy) ** 2
+        params = self.gratings.get(self.grating()) if self.gratings else None
+        if params is not None:
+            width = float(params["dispersion"]) * np.hypot(self.gap(), self.image)
+            return float(width * scale)
+        width = self.dispersion * self.gap() * scale
         return float(np.hypot(width, self.floor))
 
     def _transmission(self):
