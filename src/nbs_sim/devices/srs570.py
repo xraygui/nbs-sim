@@ -38,6 +38,10 @@ high_freq_strings = [
 ]
 
 
+SENS_NUMS = ["1", "2", "5", "10", "20", "100", "200", "500"]
+SENS_UNITS = ["pA/V", "nA/V", "uA/V", "mA/V"]
+
+
 class SRS570Amplifier(PVGroup):
     """
     SRS570 lock-in amplifier detector with gain and filter simulation.
@@ -89,14 +93,14 @@ class SRS570Amplifier(PVGroup):
         name="sens_num",  # .VAL
         record="mbbo",
         value="1",
-        enum_strings=["1", "2", "5", "10", "20", "100", "200", "500"],
+        enum_strings=SENS_NUMS,
         dtype=ChannelType.ENUM,
     )
     gain_unit = pvproperty(
         name="sens_unit",  # .VAL
         record="mbbo",
         value="pA/V",
-        enum_strings=["pA/V", "nA/V", "uA/V", "mA/V"],
+        enum_strings=SENS_UNITS,
         dtype=ChannelType.ENUM,
     )
     invert = pvproperty(
@@ -137,7 +141,8 @@ def SRSADCFactory(prefix, *args, srs_prefix=None, **kwargs):
         )
         srs570 = SubGroup(SRS570Amplifier, prefix=srs_prefix)
 
-        def __init__(self, prefix, kind="sc", signal_level=1e-9, parent=None, **kwargs):
+        def __init__(self, prefix, kind="sc", signal_level=1e-9, parent=None,
+                     sens_num=None, sens_unit=None, **kwargs):
             """
             Initialize the SRS570 detector.
 
@@ -151,7 +156,18 @@ def SRSADCFactory(prefix, *args, srs_prefix=None, **kwargs):
                 PV prefix for amplifier settings, by default None (uses prefix)
             parent : object, optional
                 Parent beamline object, by default None
+            sens_num, sens_unit : str, optional
+                Amplifier sensitivity the IOC starts with (e.g. "1", "uA/V");
+                by default the PV defaults ("1", "pA/V"). Set them in
+                sim_conf so restarting the sim alone keeps the profile's
+                signal levels.
             """
+            for key, setting, allowed in (("sens_num", sens_num, SENS_NUMS),
+                                          ("sens_unit", sens_unit, SENS_UNITS)):
+                if setting is not None and str(setting) not in allowed:
+                    raise ValueError(f"{key} {setting!r} is not one of {allowed}")
+            self.initial_sensitivity = {"gain_num": None if sens_num is None else str(sens_num),
+                                        "gain_unit": sens_unit}
             # If srs_prefix is provided, we need to handle the different prefixes
             # For now, we'll use the same prefix for both
             super().__init__(prefix, parent=parent)
@@ -162,6 +178,12 @@ def SRSADCFactory(prefix, *args, srs_prefix=None, **kwargs):
         async def value(self, instance, async_lib):
             value = await self._read()
             await instance.write(value=value)
+
+        @value.startup
+        async def value(self, instance, async_lib):
+            for attr, setting in self.initial_sensitivity.items():
+                if setting is not None:
+                    await getattr(self.srs570, attr).write(setting)
 
         async def _read(self):
             """
