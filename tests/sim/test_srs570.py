@@ -36,3 +36,9 @@ def test_bad_sensitivity_rejected():
         make(sens_unit="kA/V")
     with pytest.raises(ValueError, match="sens_num"):
         make(sens_num=3)
+
+
+def test_updates_fast_enough_for_short_dwells():
+    """sst-base's ADC averages the Volt updates that arrive during an exposure
+    (it waits at most twice the exposure); a 0.1 s dwell must see several."""
+    assert type(make()).period <= 0.05
