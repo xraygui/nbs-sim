@@ -180,7 +180,6 @@ class Beamline(BeamlineModel, PVGroup):
 
     def load_detector_data(self):
         dirpath = dirname(__file__)
-        print(dirpath)
         data = np.load(join(dirpath, "all_edges.npz"))
         refdata = np.load(join(dirpath, "all_ref.npz"))
         self.yspl = UnivariateSpline(data["x"], data["y"], s=0, ext=3)

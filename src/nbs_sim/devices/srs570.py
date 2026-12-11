@@ -44,9 +44,9 @@ SENS_UNITS = ["pA/V", "nA/V", "uA/V", "mA/V"]
 
 class SRS570Amplifier(PVGroup):
     """
-    SRS570 lock-in amplifier detector with gain and filter simulation.
+    SRS570 current preamplifier settings (sensitivity, filters, invert).
 
-    This detector simulates the SRS570 lock-in amplifier with proper
+    This simulates the SRS570 current preamplifier with proper
     gain settings and filter functionality.
     """
 
@@ -140,6 +140,7 @@ def SRSADCFactory(prefix, *args, srs_prefix=None, **kwargs):
             doc="Intensity Value",
         )
         srs570 = SubGroup(SRS570Amplifier, prefix=srs_prefix)
+        period = 0.05  # s between Volt updates
 
         def __init__(self, prefix, kind="sc", signal_level=1e-9, parent=None,
                      sens_num=None, sens_unit=None, **kwargs):
@@ -174,7 +175,10 @@ def SRSADCFactory(prefix, *args, srs_prefix=None, **kwargs):
             self.kind = kind
             self.signal_level = signal_level
 
-        @value.scan(period=0.5)
+        # Update as fast as the generic detectors (0.05 s): sst-base's ADC
+        # averages the updates that arrive during an exposure, and at 0.5 s a
+        # short dwell (0.2 s) often saw none and read NaN
+        @value.scan(period=period)
         async def value(self, instance, async_lib):
             value = await self._read()
             await instance.write(value=value)
@@ -192,7 +196,7 @@ def SRSADCFactory(prefix, *args, srs_prefix=None, **kwargs):
             Returns
             -------
             float
-                Current value in Amperes
+                ADC voltage: the beam current times the amplifier gain (V)
             """
             intensity = self.kind_signal()
 
